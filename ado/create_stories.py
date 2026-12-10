@@ -23,70 +23,19 @@ Użycie:
 """
 import argparse
 import html
-import json
 import os
 import re
-import shutil
-import subprocess
 import sys
-import time
 
-def load_env():
-    """Wczytuje .env z bieżącego folderu i z folderu skryptu (bez nadpisywania zmiennych systemowych).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ado_common import (ORG, PROJECT, TEAM, F_SP, F_EST, F_REM, F_AC,  # noqa: E402
+                        Ado, AzError, color, die, step)
 
-    Kolejność ważności: zmienne systemowe > .env w bieżącym folderze > .env obok skryptu.
-    """
-    here = os.path.dirname(os.path.abspath(__file__))
-    for path in (os.path.join(os.getcwd(), ".env"), os.path.join(here, ".env")):
-        if not os.path.isfile(path):
-            continue
-        with open(path, encoding="utf-8-sig") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, val = line.split("=", 1)
-                key = key.strip()
-                if key.startswith("export "):
-                    key = key[7:].strip()
-                val = val.strip()
-                if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
-                    val = val[1:-1]
-                elif " #" in val:
-                    val = val.split(" #", 1)[0].rstrip()
-                os.environ.setdefault(key, val)
-
-
-load_env()
-
-ORG = os.environ.get("ADO_ORG", "")
-PROJECT = os.environ.get("ADO_PROJECT", "")
-TEAM = os.environ.get("ADO_TEAM", "")
 PARENT = os.environ.get("ADO_PARENT", "")
 REMAINING = os.environ.get("ADO_REMAINING", "").lower() in ("1", "true", "tak", "yes")
 
 STORY_TYPE = "User Story"
-F_SP = "Microsoft.VSTS.Scheduling.StoryPoints"
-F_EST = "Microsoft.VSTS.Scheduling.OriginalEstimate"
-F_REM = "Microsoft.VSTS.Scheduling.RemainingWork"
-F_AC = "Microsoft.VSTS.Common.AcceptanceCriteria"
 
-if os.name == "nt":
-    os.system("")  # kolory ANSI w konsoli Windows
-USE_COLOR = sys.stdout.isatty()
-
-
-def color(text, code):
-    return f"\033[{code}m{text}\033[0m" if USE_COLOR else text
-
-
-def die(msg):
-    print(color(msg, "31"), file=sys.stderr)
-    sys.exit(1)
-
-
-def step(msg):
-    print(color(msg, "90"), file=sys.stderr, flush=True)
 
 
 # ---------------------------------------------------------------- plik z planem
@@ -167,132 +116,6 @@ def html_list(lines):
     return "<ul>" + "".join(f"<li>{html.escape(x, quote=False)}</li>" for x in lines) + "</ul>"
 
 
-# ---------------------------------------------------------------- az
-
-def az_command():
-    az = shutil.which("az") or shutil.which("az.cmd")
-    if not az:
-        die("Nie znalazłam Azure CLI (az) w PATH.")
-    return az
-
-
-def win_cmdline(args):
-    """Linia poleceń dla az.cmd na Windowsie: każdy argument w cudzysłowie.
-
-    cmd.exe nie rozumie \\" - zwykły cudzysłów w tekście zamieniam na typograficzny ”,
-    dzięki temu znaki & | < > ^ w tytułach i opisach są bezpieczne.
-    """
-    out = []
-    for a in args:
-        a = a.replace('"', "”").replace("\r", " ").replace("\n", " ")
-        trailing = len(a) - len(a.rstrip("\\"))
-        out.append('"' + a + "\\" * trailing + '"')
-    return " ".join(out)
-
-
-def kill_tree(proc):
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            os.killpg(proc.pid, 9)
-    except Exception:
-        proc.kill()
-
-
-def run_az(az, args, timeout=120, show_stderr=True):
-    """Uruchamia az, czeka w krótkich krokach (Ctrl+C działa). Zwraca (kod, stdout)."""
-    env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", AZURE_CORE_NO_COLOR="1")
-    if os.name == "nt" and az.lower().endswith((".cmd", ".bat")):
-        cmd, extra = win_cmdline([az] + args), {}
-    else:
-        cmd, extra = [az] + args, ({} if os.name == "nt" else {"start_new_session": True})
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                            stderr=None if show_stderr else subprocess.DEVNULL, env=env, **extra)
-    deadline = time.monotonic() + timeout
-    try:
-        while True:
-            try:
-                out, _ = proc.communicate(timeout=0.5)
-                break
-            except subprocess.TimeoutExpired:
-                if time.monotonic() > deadline:
-                    kill_tree(proc)
-                    return None, ""
-    except KeyboardInterrupt:
-        kill_tree(proc)
-        raise
-    return proc.returncode, out.decode("utf-8", "replace")
-
-
-class Ado:
-    def __init__(self, org, project, verbose=False):
-        self.az = az_command()
-        self.org_url = f"https://dev.azure.com/{org}"
-        self.project = project
-        self.verbose = verbose
-
-    def run(self, args, timeout=120):
-        full = args + ["--org", self.org_url, "--output", "json", "--only-show-errors"]
-        if self.verbose:
-            print(color("> az " + " ".join(args), "90"), file=sys.stderr, flush=True)
-        code, out = run_az(self.az, full, timeout)
-        if code is None:
-            raise RuntimeError(f"az nie odpowiedział w {timeout} s")
-        if code != 0:
-            raise RuntimeError("az zwrócił błąd (szczegóły powyżej)")
-        return json.loads(out) if out.strip() else {}
-
-    def ensure_login(self):
-        code, _ = run_az(self.az, ["account", "show", "--output", "none", "--only-show-errors"],
-                         timeout=30, show_stderr=False)
-        if code is None:
-            die("`az account show` nie odpowiedział w 30 s. Sprawdź, czy działa ręcznie.")
-        if code == 0:
-            return
-        if not sys.stdin.isatty():
-            die("Brak sesji az. Zaloguj się: az login --allow-no-subscriptions")
-        ans = input(color("Brak sesji az. Zalogować teraz? [T/n] ", "33")).strip().lower()
-        if ans not in ("", "t", "tak", "y", "yes"):
-            die("Bez logowania nie da się nic utworzyć.")
-        if subprocess.run([self.az, "login", "--allow-no-subscriptions"]).returncode != 0:
-            die("Logowanie się nie udało.")
-
-    def me(self):
-        code, out = run_az(self.az, ["account", "show", "--query", "user.name", "--output", "tsv"],
-                           timeout=30, show_stderr=False)
-        return out.strip() if code == 0 else ""
-
-    def current_iteration(self, team):
-        res = self.run(["boards", "iteration", "team", "list", "--team", team,
-                        "--timeframe", "current", "--project", self.project])
-        return res[0] if res else None
-
-    def default_area(self, team):
-        res = self.run(["boards", "area", "team", "list", "--team", team, "--project", self.project])
-        return res.get("defaultValue") or ""
-
-    def create(self, wtype, title, area, iteration, assigned, desc_html, fields):
-        args = ["boards", "work-item", "create", "--type", wtype, "--title", title,
-                "--project", self.project]
-        if area:
-            args += ["--area", area]
-        if iteration:
-            args += ["--iteration", iteration]
-        if assigned:
-            args += ["--assigned-to", assigned]
-        if desc_html:
-            args += ["--description", desc_html]
-        if fields:
-            args += ["--fields"] + [f"{k}={v}" for k, v in fields.items()]
-        return self.run(args)["id"]
-
-    def set_parent(self, child_id, parent_id):
-        self.run(["boards", "work-item", "relation", "add", "--id", str(child_id),
-                  "--relation-type", "parent", "--target-id", str(parent_id)])
-
-
 # ---------------------------------------------------------------- main
 
 def fmt_n(v):
@@ -336,7 +159,7 @@ def main():
         if not a.team and not (a.iteration and a.area):
             die('Podaj zespół: ADO_TEAM="Nazwa" w pliku .env albo --team "Nazwa"\n'
                 "(albo --iteration i --area ręcznie)")
-        ado = Ado(a.org, a.project, a.verbose)
+        ado = Ado(a.org, a.project, verbose=a.verbose)
         try:
             ado.ensure_login()
             if not iteration:
@@ -350,8 +173,8 @@ def main():
                 area = ado.default_area(a.team)
             if not a.no_assign:
                 me = ado.me()
-        except RuntimeError as e:
-            die(str(e))
+        except AzError as e:
+            die("Błąd az:\n" + e.message[:800])
         except KeyboardInterrupt:
             die("\nPrzerwano (Ctrl+C).")
 
@@ -411,7 +234,7 @@ def main():
             sid = ado.create(STORY_TYPE, st["title"], area, iteration, me, html_lines(st["desc"]), fields)
             created.append(("Story", sid, st["title"]))
             if st["parent"]:
-                ado.set_parent(sid, st["parent"])
+                ado.add_relation(sid, "parent", st["parent"])
             for t in st["tasks"]:
                 tf = {}
                 if t["hours"] is not None:
@@ -423,9 +246,9 @@ def main():
                 step(f"  Task: {t['title']}...")
                 tid = ado.create("Task", t["title"], area, iteration, me, html_lines(t["desc"]), tf)
                 created.append(("Task", tid, t["title"]))
-                ado.set_parent(tid, sid)
-    except (RuntimeError, KeyboardInterrupt) as e:
-        print(color(f"\nPrzerwane: {e or 'Ctrl+C'}", "31"))
+                ado.add_relation(tid, "parent", sid)
+    except (AzError, KeyboardInterrupt) as e:
+        print(color("\nPrzerwane: " + (e.message if isinstance(e, AzError) else "Ctrl+C"), "31"))
         if created:
             print(color("Zdążyło się utworzyć (sprawdź je, zanim odpalisz plik ponownie):", "33"))
             for kind, wid, title in created:

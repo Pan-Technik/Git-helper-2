@@ -24,26 +24,22 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sprint_stories import ORG, PROJECT, TEAM, Ado, color, die, esc, num, fmt_h  # noqa: E402
+from ado_common import (ORG, PROJECT, TEAM, SP_HOURS, F_SP, F_EFFORT,  # noqa: E402
+                        Ado, AzError, color, die, esc, num, fmt_h, plural, step)
 
-F_SP = "Microsoft.VSTS.Scheduling.StoryPoints"
-F_EFFORT = "Microsoft.VSTS.Scheduling.Effort"  # odpowiednik SP w procesie Scrum
 DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 UNASSIGNED = "(nieprzypisane)"
 
 
-def env_float(name, default):
+
+
+
+def try_invoke(ado, area, resource, route):
+    """Dla danych opcjonalnych (dni robocze, dni wolne): przy błędzie pusty wynik."""
     try:
-        return float(os.environ.get(name, "").replace(",", ".") or default)
-    except ValueError:
-        die(f"{name} musi być liczbą (teraz: {os.environ.get(name)!r})")
-
-
-SP_HOURS = env_float("ADO_SP_HOURS", 1)
-
-
-def step(msg):
-    print(color(msg, "90"), file=sys.stderr, flush=True)
+        return ado.invoke(area, resource, route) or {}
+    except AzError:
+        return {}
 
 
 def to_date(s):
@@ -72,13 +68,6 @@ def as_list(res, key):
         return res.get(key) or res.get("value") or []
     return []
 
-
-def plural(n, one, few, many):
-    if n == 1:
-        return f"{n} {one}"
-    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
-        return f"{n} {few}"
-    return f"{n} {many}"
 
 
 def load_level(pct):
@@ -114,7 +103,7 @@ def main():
     if a.sp_hours <= 0:
         die("--sp-hours / ADO_SP_HOURS musi być większe od zera.")
 
-    ado = Ado(a.org, a.project, a.verbose)
+    ado = Ado(a.org, a.project, verbose=a.verbose)
     ado.ensure_login()
     team = a.team
     route_team = {"project": a.project, "team": team}
@@ -129,14 +118,14 @@ def main():
     start, finish = to_date(attrs["startDate"]), to_date(attrs["finishDate"])
 
     step("Dni robocze zespołu...")
-    settings = ado.invoke("work", "teamsettings", route_team, fail=False) or {}
+    settings = try_invoke(ado, "work", "teamsettings", route_team)
     working = {DAY_NAMES.index(d.lower()) for d in settings.get("workingDays", []) if d.lower() in DAY_NAMES}
     if not working:
         working = {0, 1, 2, 3, 4}
 
     step("Dni wolne zespołu...")
     route_it = dict(route_team, iterationId=it["id"])
-    team_off = days_off_set((ado.invoke("work", "teamdaysoff", route_it, fail=False) or {}).get("daysOff"))
+    team_off = days_off_set(try_invoke(ado, "work", "teamdaysoff", route_it).get("daysOff"))
     sprint_days = [d for d in date_range(start, finish) if d.weekday() in working and d not in team_off]
 
     step("Capacity osób...")
@@ -415,5 +404,7 @@ Zaplanowane to suma Story Points story przypisanych do osoby. Taski nie są licz
 if __name__ == "__main__":
     try:
         main()
+    except AzError as e:
+        die(f"Błąd az:\n{e.message[:800]}\nJeśli to problem z logowaniem: az login --allow-no-subscriptions")
     except KeyboardInterrupt:
         die("\nPrzerwano (Ctrl+C).")

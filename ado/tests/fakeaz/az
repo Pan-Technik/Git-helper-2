@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Fałszywe `az` do testów.
+
+FAKE_AZ_SCRIPT: plik JSON z listą reguł {"has": [tokeny], "stdout": obj|str, "stderr": str, "code": int, "once": bool}.
+Pierwsza reguła, której wszystkie tokeny występują w argumentach, wygrywa. "once" = reguła zużywa się po użyciu.
+FAKE_AZ_LOG: plik, do którego dopisywane są argumenty każdego wywołania (JSON w linii).
+"""
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+with open(os.environ["FAKE_AZ_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args, ensure_ascii=False) + "\n")
+path = os.environ["FAKE_AZ_SCRIPT"]
+with open(path, encoding="utf-8") as fh:
+    rules = json.load(fh)
+for i, r in enumerate(rules):
+    if all(t in args for t in r.get("has", [])):
+        if r.get("once"):
+            rules.pop(i)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(rules, fh)
+        out = r.get("stdout", {})
+        if out is not None:
+            sys.stdout.write(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False))
+        if r.get("stderr"):
+            sys.stderr.write(r["stderr"])
+        sys.exit(r.get("code", 0))
+sys.stderr.write("fakeaz: brak reguły dla " + " ".join(args))
+sys.exit(2)
