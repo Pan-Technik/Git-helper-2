@@ -85,50 +85,35 @@ def new_person(name):
             "sp": 0.0, "stories": [], "no_sp": 0}
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Capacity zespołu w bieżącym sprincie (Story Points vs godziny)")
-    ap.add_argument("--org", default=ORG)
-    ap.add_argument("--project", default=PROJECT)
-    ap.add_argument("--team", default=TEAM, help="nazwa zespołu jak w Boards > Sprints (albo ADO_TEAM)")
-    ap.add_argument("--sp-hours", type=float, default=SP_HOURS,
-                    help="ile godzin to 1 SP (albo ADO_SP_HOURS, domyślnie 1)")
-    ap.add_argument("--html", help="nazwa pliku raportu (domyślnie capacity-<sprint>.html)")
-    ap.add_argument("--no-html", action="store_true", help="nie twórz raportu HTML")
-    ap.add_argument("--verbose", action="store_true", help="pokaż wywoływane komendy az")
-    a = ap.parse_args()
-    if not a.org or not a.project:
-        die("Ustaw ADO_ORG i ADO_PROJECT w pliku .env (wzór: .env.example) albo podaj --org i --project.")
-    if not a.team:
-        die('Podaj zespół: ADO_TEAM="Nazwa" w pliku .env albo --team "Nazwa"')
-    if a.sp_hours <= 0:
-        die("--sp-hours / ADO_SP_HOURS musi być większe od zera.")
+class CapacityError(Exception):
+    pass
 
-    ado = Ado(a.org, a.project, verbose=a.verbose)
-    ado.ensure_login()
-    team = a.team
-    route_team = {"project": a.project, "team": team}
 
-    step(f"Bieżący sprint zespołu {team}...")
+def compute(ado, team, sp_hours, progress=lambda msg: None):
+    """Capacity zespołu w bieżącym sprincie: godziny osób vs Story Points (taski nie są liczone)."""
+    route_team = {"project": ado.project, "team": team}
+
+    progress(f"Bieżący sprint zespołu {team}...")
     it = ado.current_iteration(team)
     if not it:
-        die(f"Zespół '{team}' nie ma ustawionego bieżącego sprintu.")
+        raise CapacityError(f"Zespół '{team}' nie ma ustawionego bieżącego sprintu.")
     attrs = it.get("attributes") or {}
     if not attrs.get("startDate") or not attrs.get("finishDate"):
-        die(f"Sprint {it['name']} nie ma ustawionych dat - nie da się policzyć capacity.")
+        raise CapacityError(f"Sprint {it['name']} nie ma ustawionych dat - nie da się policzyć capacity.")
     start, finish = to_date(attrs["startDate"]), to_date(attrs["finishDate"])
 
-    step("Dni robocze zespołu...")
+    progress("Dni robocze zespołu...")
     settings = try_invoke(ado, "work", "teamsettings", route_team)
     working = {DAY_NAMES.index(d.lower()) for d in settings.get("workingDays", []) if d.lower() in DAY_NAMES}
     if not working:
         working = {0, 1, 2, 3, 4}
 
-    step("Dni wolne zespołu...")
+    progress("Dni wolne zespołu...")
     route_it = dict(route_team, iterationId=it["id"])
     team_off = days_off_set(try_invoke(ado, "work", "teamdaysoff", route_it).get("daysOff"))
     sprint_days = [d for d in date_range(start, finish) if d.weekday() in working and d not in team_off]
 
-    step("Capacity osób...")
+    progress("Capacity osób...")
     people = {}  # klucz: uniqueName (mail) albo nazwa
     for m in as_list(ado.invoke("work", "capacities", route_it), "teamMembers"):
         who = m.get("teamMember") or {}
@@ -140,7 +125,7 @@ def main():
         p["off"] = len(sprint_days) - p["days"]
         p["capacity"] = p["per_day"] * p["days"]
 
-    step("Story w sprincie...")
+    progress("Story w sprincie...")
     tfv = ado.team_areas(team)
     conds = []
     for v in tfv.get("values", []):
@@ -167,7 +152,7 @@ def main():
             p["stories"].append({"id": w["id"], "title": f.get("System.Title", ""),
                                  "state": f.get("System.State", ""), "sp": None if raw is None else sp})
 
-    k = a.sp_hours
+    k = sp_hours
     for p in people.values():
         p["planned_h"] = p["sp"] * k
         p["free"] = p["capacity"] - p["planned_h"]
@@ -180,6 +165,48 @@ def main():
     n_stories = sum(len(p["stories"]) for p in rows)
     n_no_sp = sum(p["no_sp"] for p in rows)
     conv = f"1 SP = {fmt_h(k)}h"
+
+    summary = {"cap": tot_cap, "sp": tot_sp, "pct": tot_pct, "stories": n_stories, "no_sp": n_no_sp,
+               "k": k, "conv": conv}
+    return {"iteration": it, "team": team, "start": start, "finish": finish, "ndays": len(sprint_days),
+            "rows": rows, "summary": summary}
+
+
+def report_filename(report):
+    name = report["iteration"]["name"]
+    return "capacity-" + "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in name) + ".html"
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Capacity zespołu w bieżącym sprincie (Story Points vs godziny)")
+    ap.add_argument("--org", default=ORG)
+    ap.add_argument("--project", default=PROJECT)
+    ap.add_argument("--team", default=TEAM, help="nazwa zespołu jak w Boards > Sprints (albo ADO_TEAM)")
+    ap.add_argument("--sp-hours", type=float, default=SP_HOURS,
+                    help="ile godzin to 1 SP (albo ADO_SP_HOURS, domyślnie 1)")
+    ap.add_argument("--html", help="nazwa pliku raportu (domyślnie capacity-<sprint>.html)")
+    ap.add_argument("--no-html", action="store_true", help="nie twórz raportu HTML")
+    ap.add_argument("--verbose", action="store_true", help="pokaż wywoływane komendy az")
+    a = ap.parse_args()
+    if not a.org or not a.project:
+        die("Ustaw ADO_ORG i ADO_PROJECT w pliku .env (wzór: .env.example) albo podaj --org i --project.")
+    if not a.team:
+        die('Podaj zespół: ADO_TEAM="Nazwa" w pliku .env albo --team "Nazwa"')
+    if a.sp_hours <= 0:
+        die("--sp-hours / ADO_SP_HOURS musi być większe od zera.")
+
+    ado = Ado(a.org, a.project, verbose=a.verbose)
+    ado.ensure_login()
+    try:
+        report = compute(ado, a.team, a.sp_hours, progress=step)
+    except CapacityError as e:
+        die(str(e))
+    it, team, start, finish = report["iteration"], report["team"], report["start"], report["finish"]
+    rows, s_ = report["rows"], report["summary"]
+    k, conv = s_["k"], s_["conv"]
+    tot_cap, tot_sp, tot_pct = s_["cap"], s_["sp"], s_["pct"]
+    n_stories, n_no_sp = s_["stories"], s_["no_sp"]
+    sprint_days = range(report["ndays"])
 
     # ---------------- terminal
     print()
@@ -219,12 +246,10 @@ def main():
     # ---------------- HTML
     if a.no_html:
         return
-    fname = a.html or "capacity-" + "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in it["name"]) + ".html"
+    fname = a.html or report_filename(report)
     base = f"https://dev.azure.com/{a.org}/{a.project}/_workitems/edit/"
-    summary = {"cap": tot_cap, "sp": tot_sp, "pct": tot_pct, "stories": n_stories, "no_sp": n_no_sp,
-               "k": k, "conv": conv}
     with open(fname, "w", encoding="utf-8") as fh:
-        fh.write(render_html(it, team, start, finish, len(sprint_days), rows, summary, base))
+        fh.write(render_html(report, base))
     print(f"Raport: {os.path.abspath(fname)}")
 
 
@@ -250,7 +275,9 @@ def hours_pl(h):
     return f"{fmt_h(h)} godziny"
 
 
-def render_html(it, team, start, finish, ndays, rows, s, base):
+def render_html(report, base):
+    it, team, start, finish = report["iteration"], report["team"], report["start"], report["finish"]
+    ndays, rows, s = report["ndays"], report["rows"], report["summary"]
     e = lambda x: html.escape(str(x))  # noqa: E731
     k = s["k"]
     now = dt.datetime.now()
