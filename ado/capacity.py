@@ -239,86 +239,176 @@ def main():
     print(f"Raport: {os.path.abspath(fname)}")
 
 
+MONTHS = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia",
+          "września", "października", "listopada", "grudnia"]
+
+
+def pl_date(d):
+    return f"{d.day} {MONTHS[d.month - 1]} {d.year}"
+
+
+def pl_range(a, b):
+    if a.year == b.year and a.month == b.month:
+        return f"{a.day}-{b.day} {MONTHS[b.month - 1]} {b.year}"
+    if a.year == b.year:
+        return f"{a.day} {MONTHS[a.month - 1]} - {b.day} {MONTHS[b.month - 1]} {b.year}"
+    return f"{pl_date(a)} - {pl_date(b)}"
+
+
+def hours_pl(h):
+    if h == int(h):
+        return plural(int(h), "godzinę", "godziny", "godzin")
+    return f"{fmt_h(h)} godziny"
+
+
 def render_html(it, team, start, finish, ndays, rows, s, base):
     e = lambda x: html.escape(str(x))  # noqa: E731
-    now = dt.datetime.now().strftime("%d.%m.%Y %H:%M")
-    body = []
-    for p in rows:
-        level, _ = load_level(p["pct"])
-        pct = p["pct"]
-        bar = min(pct, 150) / 1.5 if pct is not None else 0
-        pct_txt = f"{pct}%" if pct is not None else ("-" if p["name"] == UNASSIGNED else "brak capacity")
-        stories = "".join(
-            f"<tr><td><a href='{e(base)}{st['id']}'>#{st['id']}</a></td><td>{e(st['title'])}</td>"
-            f"<td>{e(st['state'])}</td>"
-            f"<td class='n'>{fmt_h(st['sp']) if st['sp'] is not None else '<span class=warn>brak</span>'}</td></tr>"
+    k = s["k"]
+    now = dt.datetime.now()
+    people = [p for p in rows if p["name"] != UNASSIGNED and p["capacity"] > 0]
+    no_cap = [p for p in rows if p["name"] != UNASSIGNED and p["capacity"] == 0]
+    unassigned = next((p for p in rows if p["name"] == UNASSIGNED), None)
+    pct = s["pct"]
+
+    # nagłówek: jedno zdanie, które odpowiada na pytanie
+    if pct is None:
+        headline = f"{e(it['name'])}: brak ustawionego capacity"
+    elif pct > 100:
+        headline = f"{e(it['name'])}: zespół zaplanowany ponad capacity ({pct}%)"
+    else:
+        headline = f"{e(it['name'])}: zespół zaplanowany na {pct}%"
+
+    lead = (f"Sprint zespołu {e(team)} trwa {pl_range(start, finish)}, to {plural(ndays, 'dzień roboczy', 'dni robocze', 'dni roboczych')}. "
+            f"Zespół ma w tym czasie {hours_pl(s['cap'])}. ")
+    if pct is not None:
+        lead += (f"Zaplanowaliśmy {fmt_h(s['sp'])} SP w {plural(s['stories'], 'story', 'story', 'story')}, "
+                 f"czyli {pct}% dostępnego czasu (liczymy 1 SP = {fmt_h(k)} h).")
+
+    # do uwagi: konkretne fakty, od najważniejszych
+    notes = []
+    for p in people:
+        if p["pct"] > 100:
+            notes.append(f"<b>{e(p['name'])}</b> ma {fmt_h(p['sp'])} SP przy {fmt_h(p['capacity'])} h capacity, "
+                         f"czyli o {fmt_h(-p['free'])} h więcej, niż ma czasu.")
+    for p in people:
+        if 85 <= p["pct"] <= 100:
+            notes.append(f"{e(p['name'])} jest na {p['pct']}%, praktycznie bez zapasu.")
+    if any(p["pct"] > 100 for p in people):
+        spare = sorted((p for p in people if p["free"] > 0), key=lambda p: -p["free"])[:2]
+        if spare:
+            notes.append("Najwięcej wolnego czasu: " + ", ".join(
+                f"{e(p['name'])} ({fmt_h(p['free'])} h)" for p in spare) + ".")
+    for p in no_cap:
+        if p["stories"]:
+            notes.append(f"{e(p['name'])} ma w sprincie {plural(len(p['stories']), 'story', 'story', 'story')}, "
+                         f"ale nie ma ustawionego capacity.")
+    if unassigned and unassigned["stories"]:
+        ids = ", ".join(f"<a href='{e(base)}{st['id']}'>#{st['id']}</a>" for st in unassigned["stories"])
+        notes.append(f"Bez przypisanej osoby: {ids} ({fmt_h(unassigned['sp'])} SP).")
+    no_sp = [st for p in rows for st in p["stories"] if st["sp"] is None]
+    if no_sp:
+        ids = ", ".join(f"<a href='{e(base)}{st['id']}'>#{st['id']}</a>" for st in no_sp)
+        notes.append(f"Bez Story Points: {ids}. W wyliczeniach liczę je jako 0.")
+    notes_html = ("<ul class='notes'>" + "".join(f"<li>{n}</li>" for n in notes) + "</ul>") if notes \
+        else "<p>Nic nie wymaga uwagi.</p>"
+
+    # tabela z jedną linią 100% przez wszystkie wiersze
+    max_pct = max([p["pct"] for p in people] + [100])
+    scale = min(max(150, -(-max_pct // 50) * 50), 300)
+    mark = 100 / scale * 100
+    trs = []
+    for p in sorted(people, key=lambda p: -p["pct"]):
+        under = min(p["pct"], 100) / scale * 100
+        over = max(min(p["pct"], scale) - 100, 0) / scale * 100
+        avail = f"{fmt_h(p['per_day'])} h &times; {plural(p['days'], 'dzień', 'dni', 'dni')}"
+        if p["off"]:
+            avail += f"<span class='off'>urlop {plural(p['off'], 'dzień', 'dni', 'dni')}</span>"
+        cls = " class='over'" if p["pct"] > 100 else ""
+        trs.append(
+            f"<tr{cls}><th scope='row'>{e(p['name'])}</th><td class='avail'>{avail}</td>"
+            f"<td class='num'>{fmt_h(p['capacity'])} h</td><td class='num'>{fmt_h(p['sp'])}</td>"
+            f"<td class='load'><span class='bar'><i class='u' style='width:{under:.1f}%'></i>"
+            f"<i class='o' style='left:{mark:.1f}%;width:{over:.1f}%'></i></span>"
+            f"<span class='pct'>{p['pct']}%</span></td></tr>")
+    if no_cap:
+        names = ", ".join(e(p["name"]) for p in no_cap)
+        missing = f"<p class='small'>Bez ustawionego capacity w tym sprincie: {names}.</p>"
+    else:
+        missing = ""
+
+    # lista story po osobach
+    groups = []
+    for p in sorted(rows, key=lambda p: (p["name"] == UNASSIGNED, p["name"].lower())):
+        if not p["stories"]:
+            continue
+        items = "".join(
+            f"<tr><td class='id'><a href='{e(base)}{st['id']}'>#{st['id']}</a></td><td>{e(st['title'])}</td>"
+            f"<td class='state'>{e(st['state'])}</td>"
+            f"<td class='num'>{fmt_h(st['sp']) if st['sp'] is not None else '<span class=warn>brak</span>'}</td></tr>"
             for st in sorted(p["stories"], key=lambda st: -(st["sp"] or 0)))
-        details = (f"<details><summary>{plural(len(p['stories']), 'story', 'story', 'story')}"
-                   f" &middot; {fmt_h(p['sp'])} SP</summary><table class='items'>"
-                   f"<tr><th>ID</th><th>Story</th><th>Stan</th><th class='n'>SP</th></tr>"
-                   f"{stories}</table></details>") if p["stories"] else "<span class='muted'>brak story</span>"
-        if p["name"] == UNASSIGNED:
-            avail = "<span class='muted'>-</span>"
-        elif p["per_day"] == 0:
-            avail = "<span class='muted'>nie ustawiono w Capacity</span>"
-        else:
-            off = (f" <span class='muted'>(urlop: {plural(p['off'], 'dzień', 'dni', 'dni')})</span>"
-                   if p["off"] else "")
-            avail = f"{fmt_h(p['per_day'])}h &times; {plural(p['days'], 'dzień', 'dni', 'dni')}{off}"
-        body.append(
-            f"<tr class='{level}'><td class='who'>{e(p['name'])}</td><td class='n'>{avail}</td>"
-            f"<td class='n'>{fmt_h(p['capacity'])}h</td><td class='n'>{fmt_h(p['sp'])} SP</td>"
-            f"<td class='n'>{fmt_h(p['free'])}h</td>"
-            f"<td><div class='bar'><div class='fill' style='width:{bar:.0f}%'></div>"
-            f"<div class='mark'></div></div><span class='pct'>{pct_txt}</span></td></tr>"
-            f"<tr class='sub'><td></td><td colspan='5'>{details}</td></tr>")
-    pct_txt = f"{s['pct']}%" if s["pct"] is not None else "-"
-    no_sp = f"<div class='card'><b class='warn'>{s['no_sp']}</b><span>story bez Story Points</span></div>" \
-        if s["no_sp"] else ""
+        groups.append(f"<tbody><tr class='who'><th colspan='4'>{e(p['name'])} "
+                      f"<span>{fmt_h(p['sp'])} SP</span></th></tr>{items}</tbody>")
+
     return f"""<!DOCTYPE html>
 <html lang="pl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Capacity - {e(it['name'])} - {e(team)}</title>
+<title>{e(it['name'])} - capacity zespołu {e(team)}</title>
 <style>
-body{{font-family:Segoe UI,system-ui,sans-serif;margin:2rem auto;max-width:1100px;padding:0 1rem;color:#1f2328}}
-h1{{font-size:1.4rem;margin:0 0 .25rem}} .meta{{color:#59636e;margin-bottom:1.5rem}}
-.cards{{display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:1.5rem}}
-.card{{border:1px solid #d1d9e0;border-radius:8px;padding:.75rem 1rem;min-width:150px}}
-.card b{{display:block;font-size:1.4rem}} .card span{{color:#59636e;font-size:.85rem}}
-table{{border-collapse:collapse;width:100%}} th,td{{padding:.45rem .6rem;text-align:left;vertical-align:top}}
-th{{border-bottom:2px solid #d1d9e0;font-size:.85rem;color:#59636e}}
-tr:not(.sub) td{{border-top:1px solid #eef1f4}} .n{{text-align:right;white-space:nowrap}}
-.who{{font-weight:600}} .muted{{color:#8b949e;font-size:.85rem}} .warn{{color:#bf8700}}
-.bar{{position:relative;display:inline-block;width:180px;height:12px;background:#eef1f4;border-radius:6px;vertical-align:middle}}
-.fill{{height:100%;border-radius:6px;background:#2da44e}}
-.mark{{position:absolute;left:66.7%;top:-3px;bottom:-3px;border-left:2px solid #1f2328}}
-.pct{{margin-left:.5rem;font-weight:600}}
-.pełne .fill{{background:#d4a72c}} .przeciążenie .fill{{background:#cf222e}} .przeciążenie .pct{{color:#cf222e}}
-.brak .fill{{background:#8b949e}}
-.sub td{{padding-top:0}} details summary{{cursor:pointer;color:#0969da;font-size:.85rem}}
-.items{{width:auto;margin:.4rem 0 .6rem;font-size:.85rem}} .items td,.items th{{padding:.2rem .5rem;border:0}}
-tfoot td{{border-top:2px solid #d1d9e0;font-weight:700}}
-.legend{{color:#59636e;font-size:.8rem;margin-top:1rem}}
-</style></head><body>
-<h1>Capacity zespołu {e(team)}</h1>
-<div class="meta">{e(it['name'])} &middot; {start:%d.%m.%Y} - {finish:%d.%m.%Y} &middot; {ndays} dni roboczych &middot; {e(s['conv'])} &middot; stan na {now}</div>
-<div class="cards">
-<div class="card"><b>{fmt_h(s['cap'])}h</b><span>capacity zespołu</span></div>
-<div class="card"><b>{fmt_h(s['sp'])} SP</b><span>zaplanowane ({s['stories']} story)</span></div>
-<div class="card"><b>{pct_txt}</b><span>obciążenie</span></div>
-{no_sp}
-</div>
-<table>
-<thead><tr><th>Osoba</th><th class="n">Dostępność</th><th class="n">Capacity</th><th class="n">Zaplanowane</th><th class="n">Wolne</th><th>Obciążenie</th></tr></thead>
-<tbody>{''.join(body)}</tbody>
-<tfoot><tr><td>Razem</td><td></td><td class="n">{fmt_h(s['cap'])}h</td><td class="n">{fmt_h(s['sp'])} SP</td>
-<td class="n">{fmt_h(s['cap'] - s['sp'] * s['k'])}h</td><td>{pct_txt}</td></tr></tfoot>
+:root{{--ink:#1d2433;--soft:#5b6475;--rule:#d9dde3;--fill:#4a6fa5;--over:#b42318;--track:#eef1f5}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:#fff;color:var(--ink);font:16px/1.6 Georgia,Cambria,"Times New Roman",serif}}
+main{{max-width:46rem;margin:3rem auto 4rem;padding:0 1.25rem}}
+h1{{font-size:1.75rem;line-height:1.25;font-weight:normal;margin:0 0 1rem}}
+h2{{font:600 1rem/1.4 "Segoe UI",system-ui,sans-serif;margin:2.5rem 0 .75rem}}
+p{{margin:0 0 1rem}} a{{color:var(--fill)}} b{{font-weight:bold}}
+.notes{{margin:0;padding-left:1.2rem}} .notes li{{margin:.35rem 0}}
+.warn{{color:var(--over)}}
+table{{width:100%;border-collapse:collapse;font:14px/1.4 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}}
+thead th{{text-align:left;font-weight:600;color:var(--soft);padding:0 .5rem .5rem;border-bottom:1px solid var(--ink)}}
+tbody th,tbody td{{padding:.55rem .5rem;text-align:left;vertical-align:middle}}
+tbody th{{font-weight:600}}
+.num{{text-align:right!important;white-space:nowrap}}
+.avail{{color:var(--soft);white-space:nowrap}} .off{{display:block;font-size:12px}}
+.capacity tfoot td{{border-top:1px solid var(--ink);padding:.55rem .5rem;font-weight:600}}
+.load{{width:15rem;position:relative}}
+.load::before{{content:"";position:absolute;left:calc(.5rem + (100% - 4.2rem) * {mark / 100:.4f});top:0;bottom:0;border-left:1px dashed var(--ink)}}
+thead .load::before{{display:none}}
+.bar{{position:relative;display:inline-block;width:calc(100% - 3.7rem);height:.6rem;background:var(--track);vertical-align:middle}}
+.bar i{{position:absolute;top:0;bottom:0;left:0}} .bar .u{{background:var(--fill)}} .bar .o{{background:var(--over)}}
+.pct{{display:inline-block;width:3.2rem;text-align:right}}
+tr.over th,tr.over .pct{{color:var(--over)}}
+.mark-label{{position:absolute;left:calc(.5rem + (100% - 4.2rem) * {mark / 100:.4f});transform:translateX(-50%);font-weight:normal}}
+.small{{font:13px/1.5 "Segoe UI",system-ui,sans-serif;color:var(--soft);margin-top:.75rem}}
+.stories tr.who th{{padding:1.25rem .5rem .35rem;border-bottom:1px solid var(--rule);font-size:14px}}
+.stories tr.who span{{font-weight:normal;color:var(--soft);margin-left:.5rem}}
+.stories td{{padding:.3rem .5rem;border-bottom:1px solid var(--track)}}
+.stories .id{{width:5rem}} .stories .state{{color:var(--soft);width:6rem}}
+footer{{margin-top:3rem;font:13px/1.5 "Segoe UI",system-ui,sans-serif;color:var(--soft)}}
+@media (max-width:40rem){{.avail{{display:none}} .load{{width:9rem}}}}
+@media print{{main{{margin:0;max-width:none}} a{{color:inherit;text-decoration:none}}
+  .bar,.bar i{{-webkit-print-color-adjust:exact;print-color-adjust:exact}} .stories{{break-before:page}}}}
+</style></head><body><main>
+<h1>{headline}</h1>
+<p>{lead}</p>
+<h2>Do uwagi</h2>
+{notes_html}
+<h2>Obciążenie osób</h2>
+<table class="capacity">
+<thead><tr><th>Osoba</th><th>Dostępność</th><th class="num">Capacity</th><th class="num">SP</th>
+<th class="load">Obciążenie<span class="mark-label">100%</span></th></tr></thead>
+<tbody>{''.join(trs)}</tbody>
+<tfoot><tr><td>Zespół</td><td></td><td class="num">{fmt_h(s['cap'])} h</td><td class="num">{fmt_h(s['sp'])}</td>
+<td>{f"{pct}%" if pct is not None else "-"}</td></tr></tfoot>
 </table>
-<p class="legend">Capacity = godziny dziennie &times; dni robocze sprintu bez urlopów i dni wolnych zespołu (ustawienia Capacity w Azure DevOps).
-Zaplanowane = suma Story Points story przypisanych do osoby; taski nie są liczone.
-Obciążenie = SP &times; {fmt_h(s['k'])}h / capacity. Pionowa kreska na pasku = 100%.
-Kolory: zielony &lt; 85%, żółty 85-100%, czerwony &gt; 100%.</p>
-</body></html>
+{missing}
+<h2>Story w sprincie</h2>
+<table class="stories">{''.join(groups) or "<tbody><tr><td>Brak story w sprincie.</td></tr></tbody>"}</table>
+<footer>
+<p>Capacity to godziny dziennie z ustawień Capacity w Azure DevOps razy dni robocze sprintu, bez urlopów i dni wolnych zespołu.
+Zaplanowane to suma Story Points story przypisanych do osoby. Taski nie są liczone.</p>
+<p>Stan z {pl_date(now.date())}, godz. {now:%H:%M}.</p>
+</footer>
+</main></body></html>
 """
 
 
