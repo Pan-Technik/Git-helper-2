@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ORG = os.environ.get("ADO_ORG", "")
 PROJECT = os.environ.get("ADO_PROJECT", "")
@@ -46,19 +47,50 @@ def die(msg):
 
 
 def az_command():
-    """Polecenie uruchamiające Azure CLI.
-
-    Na Windowsie `az` to plik az.cmd. Odpalanie go przez cmd.exe psuje argumenty z & i %,
-    dlatego jeśli się da, wołamy bezpośrednio Pythona wbudowanego w Azure CLI.
-    """
+    """Azure CLI wywoływane tak samo jak z terminala (na Windowsie: az.cmd)."""
     az = shutil.which("az") or shutil.which("az.cmd")
     if not az:
         die("Nie znalazłam Azure CLI (az) w PATH.")
-    if os.name == "nt" and az.lower().endswith(".cmd"):
-        bundled = os.path.join(os.path.dirname(os.path.dirname(az)), "python.exe")
-        if os.path.isfile(bundled):
-            return [bundled, "-IBm", "azure.cli"]
     return [az]
+
+
+def kill_tree(proc):
+    """Zabija az razem z procesami potomnymi (na Windowsie az.cmd -> cmd.exe -> python.exe)."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            os.killpg(proc.pid, 9)
+    except Exception:
+        proc.kill()
+
+
+def run_az(cmd, timeout, show_stderr=True):
+    """Uruchamia az i czeka w krótkich krokach, żeby Ctrl+C działał także na Windowsie.
+
+    stdout (JSON) jest przechwytywany, stderr leci prosto do terminala - widać ostrzeżenia,
+    błędy i ewentualne pytania az. Zwraca (kod, stdout) albo (None, "") po przekroczeniu czasu.
+    """
+    env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", AZURE_CORE_NO_COLOR="1")
+    extra = {} if os.name == "nt" else {"start_new_session": True}
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=None if show_stderr else subprocess.DEVNULL,
+                            env=env, **extra)
+    deadline = time.monotonic() + timeout
+    out = b""
+    try:
+        while True:
+            try:
+                out, _ = proc.communicate(timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() > deadline:
+                    kill_tree(proc)
+                    return None, ""
+    except KeyboardInterrupt:
+        kill_tree(proc)
+        die("\nPrzerwano (Ctrl+C).")
+    return proc.returncode, out.decode("utf-8", "replace")
 
 
 class Ado:
@@ -80,34 +112,33 @@ class Ado:
                     json.dump(body, fh)
                 cmd += ["--in-file", tmp]
             if self.verbose:
-                print(color("> az " + " ".join(args), "90"), file=sys.stderr)
-            env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", AZURE_CORE_NO_COLOR="1")
-            try:
-                r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                   stdin=subprocess.DEVNULL, env=env, timeout=timeout)
-            except subprocess.TimeoutExpired:
-                if not fail:
-                    return None
-                die(f"az nie odpowiedział w {timeout} s przy: az {' '.join(args)}\n"
-                    "Sprawdź, czy ta komenda działa ręcznie (może o coś pyta).")
+                print(color("> az " + " ".join(args), "90"), file=sys.stderr, flush=True)
+            t0 = time.monotonic()
+            code, out = run_az(cmd, timeout, show_stderr=fail or self.verbose)
+            if self.verbose:
+                print(color(f"  ({time.monotonic() - t0:.1f} s, kod {code})", "90"), file=sys.stderr, flush=True)
         finally:
             if tmp:
                 os.remove(tmp)
-        if r.returncode != 0:
+        if code is None:
             if not fail:
                 return None
-            err = r.stderr.strip()
-            hint = ""
-            if "az login" in err or "AADSTS" in err:
-                hint = "\nZaloguj się ponownie: az login --allow-no-subscriptions"
-            die(f"Błąd przy: az {' '.join(args)}\n{err[:800]}{hint}")
-        return json.loads(r.stdout) if r.stdout.strip() else {}
+            die(f"az nie odpowiedział w {timeout} s przy: az {' '.join(args)}\n"
+                "Odpal tę komendę ręcznie i sprawdź, czy działa albo o coś pyta.")
+        if code != 0:
+            if not fail:
+                return None
+            die(f"Błąd przy: az {' '.join(args)} (szczegóły powyżej)\n"
+                "Jeśli to problem z logowaniem: az login --allow-no-subscriptions")
+        return json.loads(out) if out.strip() else {}
 
     def ensure_login(self):
         """Sprawdza sesję az (lokalnie, bez sieci). Bez sesji proponuje zalogowanie."""
-        r = subprocess.run(self.az + ["account", "show", "--output", "none", "--only-show-errors"],
-                           capture_output=True, stdin=subprocess.DEVNULL)
-        if r.returncode == 0:
+        code, _ = run_az(self.az + ["account", "show", "--output", "none", "--only-show-errors"],
+                         timeout=30, show_stderr=False)
+        if code is None:
+            die("`az account show` nie odpowiedział w 30 s. Sprawdź, czy działa ręcznie.")
+        if code == 0:
             return
         if not sys.stdin.isatty():
             die("Brak sesji az. Zaloguj się: az login --allow-no-subscriptions")
