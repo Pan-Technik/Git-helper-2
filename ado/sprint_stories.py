@@ -4,7 +4,8 @@ Story z bieżącego sprintu zespołu + suma godzin z tasków pod nimi.
 
 Logowanie z `az login` (bez PAT). Tylko biblioteka standardowa, nic nie trzeba instalować.
 
-Organizacja i projekt: zmienne ADO_ORG i ADO_PROJECT albo --org / --project.
+Organizacja, projekt i zespół: zmienne ADO_ORG, ADO_PROJECT, ADO_TEAM
+albo --org / --project / --team.
 
 Użycie:
     python sprint_stories.py
@@ -24,6 +25,7 @@ import tempfile
 
 ORG = os.environ.get("ADO_ORG", "")
 PROJECT = os.environ.get("ADO_PROJECT", "")
+TEAM = os.environ.get("ADO_TEAM", "")
 
 F_EST = "Microsoft.VSTS.Scheduling.OriginalEstimate"
 F_REM = "Microsoft.VSTS.Scheduling.RemainingWork"
@@ -68,7 +70,7 @@ class Ado:
         self.project = project
         self.verbose = verbose
 
-    def run(self, args, body=None, fail=True):
+    def run(self, args, body=None, fail=True, timeout=120):
         cmd = self.az + args + ["--org", self.org_url, "--output", "json", "--only-show-errors"]
         tmp = None
         try:
@@ -82,9 +84,11 @@ class Ado:
             env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", AZURE_CORE_NO_COLOR="1")
             try:
                 r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                   stdin=subprocess.DEVNULL, env=env, timeout=120)
+                                   stdin=subprocess.DEVNULL, env=env, timeout=timeout)
             except subprocess.TimeoutExpired:
-                die(f"az nie odpowiedział w 2 minuty przy: az {' '.join(args)}\n"
+                if not fail:
+                    return None
+                die(f"az nie odpowiedział w {timeout} s przy: az {' '.join(args)}\n"
                     "Sprawdź, czy ta komenda działa ręcznie (może o coś pyta).")
         finally:
             if tmp:
@@ -99,7 +103,23 @@ class Ado:
             die(f"Błąd przy: az {' '.join(args)}\n{err[:800]}{hint}")
         return json.loads(r.stdout) if r.stdout.strip() else {}
 
-    def invoke(self, area, resource, route, query=None, body=None, fail=True, version="7.1"):
+    def ensure_login(self):
+        """Sprawdza sesję az (lokalnie, bez sieci). Bez sesji proponuje zalogowanie."""
+        r = subprocess.run(self.az + ["account", "show", "--output", "none", "--only-show-errors"],
+                           capture_output=True, stdin=subprocess.DEVNULL)
+        if r.returncode == 0:
+            return
+        if not sys.stdin.isatty():
+            die("Brak sesji az. Zaloguj się: az login --allow-no-subscriptions")
+        ans = input(color("Brak sesji az. Zalogować teraz? [T/n] ", "33")).strip().lower()
+        if ans not in ("", "t", "tak", "y", "yes"):
+            die("Bez logowania nie da się pobrać danych.")
+        # logowanie w tym samym terminalu: widzisz przeglądarkę, MFA i wybór subskrypcji
+        if subprocess.run(self.az + ["login", "--allow-no-subscriptions"]).returncode != 0:
+            die("Logowanie się nie udało.")
+
+    def invoke(self, area, resource, route, query=None, body=None, fail=True, version="7.1",
+               timeout=120):
         def build(ver):
             args = ["devops", "invoke", "--area", area, "--resource", resource,
                     "--api-version", ver, "--route-parameters"] + [f"{k}={v}" for k, v in route.items()]
@@ -108,17 +128,17 @@ class Ado:
             if body is not None:
                 args += ["--http-method", "POST"]
             return args
-        res = self.run(build(version), body, fail=False)
+        res = self.run(build(version), body, fail=False, timeout=timeout)
         if res is None and not version.endswith("-preview"):
             # część endpointów przyjmuje tylko wersję -preview
-            res = self.run(build(version + "-preview"), body, fail=False)
+            res = self.run(build(version + "-preview"), body, fail=False, timeout=timeout)
         if res is None and fail:
             return self.run(build(version), body, fail=True)  # pokaż oryginalny błąd
         return res
 
     def my_teams(self):
         res = self.invoke("core", "teams", {"projectId": self.project}, {"$mine": "true"},
-                          fail=False, version="7.1-preview")
+                          fail=False, version="7.1-preview", timeout=45)
         return None if res is None else res.get("value", [])
 
     def current_iteration(self, team):
@@ -153,7 +173,8 @@ def main():
     ap = argparse.ArgumentParser(description="Story z bieżącego sprintu + suma godzin tasków")
     ap.add_argument("--org", default=ORG)
     ap.add_argument("--project", default=PROJECT)
-    ap.add_argument("--team", help="nazwa zespołu (domyślnie: twój, jeśli jesteś w jednym)")
+    ap.add_argument("--team", default=TEAM,
+                    help="nazwa zespołu, jak w Boards > Sprints (domyślnie ADO_TEAM albo wykrycie)")
     ap.add_argument("--mine", action="store_true", help="tylko story przypisane do ciebie")
     ap.add_argument("--tasks", action="store_true", help="pokaż taski pod każdą story")
     ap.add_argument("--csv", help="zapisz wynik do pliku CSV (średniki, pod Excela)")
@@ -165,6 +186,7 @@ def main():
             "(po setx otwórz nowy terminal)")
 
     ado = Ado(a.org, a.project, a.verbose)
+    ado.ensure_login()
 
     def step(msg):
         print(color(msg, "90"), file=sys.stderr, flush=True)
@@ -175,14 +197,17 @@ def main():
         step("Szukam twojego zespołu...")
         teams = ado.my_teams()
         if teams is None:
-            die("Nie udało się ustalić twojego zespołu. Podaj go przez --team.\n"
-                "Listę zespołów zobaczysz przez: az devops team list -o table")
+            die("Nie udało się ustalić twojego zespołu. Podaj go przez --team \"Nazwa\"\n"
+                "albo ustaw na stałe: setx ADO_TEAM \"Nazwa\"\n"
+                "Nazwę znajdziesz w Azure DevOps: Boards > Sprints, lista w lewym górnym rogu.")
         if len(teams) == 1:
             team = teams[0]["name"]
         else:
-            print(color("Należysz do kilku zespołów (albo żadnego). Podaj --team, np.:", "33"))
+            print(color("Należysz do kilku zespołów (albo żadnego). Podaj --team albo ustaw ADO_TEAM, np.:", "33"))
             for t in teams:
                 print(f'  python sprint_stories.py --team "{t["name"]}"')
+            if teams:
+                print(f'  setx ADO_TEAM "{teams[0]["name"]}"')
             return
 
     # bieżący sprint

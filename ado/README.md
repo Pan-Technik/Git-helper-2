@@ -13,9 +13,14 @@ az login --allow-no-subscriptions
 az extension add --name azure-devops
 setx ADO_ORG nazwa-organizacji
 setx ADO_PROJECT nazwa-projektu
+setx ADO_TEAM "Nazwa zespołu"
 ```
 
-Po `setx` otwórz nowy terminal. Zamiast zmiennych możesz podawać `--org` i `--project`.
+Po `setx` otwórz nowy terminal. Zamiast zmiennych możesz podawać `--org`, `--project` i `--team`.
+
+Nazwę zespołu znajdziesz w Azure DevOps: Boards > Sprints, lista w lewym górnym rogu (albo w adresie strony, `%20` to spacja). Bez `ADO_TEAM` skrypt próbuje sam wykryć zespół, ale przy wielu zespołach to wolne i nie zawsze się udaje.
+
+Jeśli nie ma sesji `az`, skrypt zapyta, czy zalogować (`az login` w tym samym terminalu).
 
 ## Użycie
 
