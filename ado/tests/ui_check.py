@@ -25,15 +25,15 @@ def data():
     a = sample_capacity()
     a.capacities.append(person("Piotr Wiśniewski", "piotr@firma.pl", 6))
     a.items.clear()
-    a.add(101, "User Story", **{"System.Title": "Migracja sekretów serwisu płatności do Secret Managera", F_SP: 8,
+    a.add(101, "User Story", **{"System.Title": "Przeniesienie konfiguracji do menedżera sekretów", F_SP: 8,
                                 "System.AssignedTo": SZ, "System.State": "Active", "System.Tags": "GCP; Backend",
                                 "System.Description": "Przeniesienie haseł z values.yaml<br>Bez zmian w kodzie"})
     a.add(111, "Task", parent=101, **{"System.Title": "Dodać sekrety w GCP", F_DONE: 3, "System.AssignedTo": SZ, "System.State": "Closed"})
     a.add(112, "Task", parent=101, **{"System.Title": "Podmienić Helm values", F_DONE: 2.5, "System.AssignedTo": SZ, "System.State": "Active"})
     a.add(113, "Task", parent=101, **{"System.Title": "Review & testy na DEV", "System.AssignedTo": AN, "System.State": "New"})
-    a.add(102, "User Story", **{"System.Title": "Pipeline CI dla serwisu raportów", F_SP: 3, "System.AssignedTo": SZ})
+    a.add(102, "User Story", **{"System.Title": "Pipeline CI dla nowego serwisu", F_SP: 3, "System.AssignedTo": SZ})
     a.add(121, "Task", parent=102, **{"System.Title": "Szablon pipeline'u", F_DONE: 4, "System.AssignedTo": SZ, "System.State": "Active"})
-    a.add(103, "User Story", **{"System.Title": "Analiza logów tomcata", F_SP: 5, "System.AssignedTo": AN})
+    a.add(103, "User Story", **{"System.Title": "Porządki w logowaniu", F_SP: 5, "System.AssignedTo": AN})
     a.add(131, "Task", parent=103, **{"System.Title": "Zebrać logi", "System.AssignedTo": SZ})
     a.add(104, "User Story", **{"System.Title": "Raporty miesięczne", F_SP: 13, "System.AssignedTo": AN})
     return a
@@ -41,11 +41,11 @@ def data():
 
 def main():
     ado = data()
-    store = SprintStore(ado, "Zespół Renty", "szymon@firma.pl", 1)
+    store = SprintStore(ado, "Zespół Alfa", "szymon@firma.pl", 1)
     store.refresh()
-    queue = WriteQueue(ado, store, "Zespół Renty")
+    queue = WriteQueue(ado, store, "Zespół Alfa")
     queue.start()
-    srv = make_server(store, queue, ado, "Zespół Renty", 1, OUT, "tok")
+    srv = make_server(store, queue, ado, "Zespół Alfa", 1, OUT, "tok")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_address[1]}/?t=tok"
     errors = []

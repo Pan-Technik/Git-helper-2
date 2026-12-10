@@ -1,3 +1,25 @@
+# Panel sprintu
+
+Panel w przeglądarce do codziennej pracy w Azure DevOps, bez lagów strony Azure. Działa tylko na twoim komputerze.
+
+- **Mój sprint:** story z bieżącego sprintu i ich taski. Stan i zrobione godziny zmieniasz w wierszu (są też przyciski +0,5 / +1), task dodajesz w jednej linii, story w panelu bocznym. Przy każdej story postęp: zrobione godziny tasków względem SP.
+- **Klonowanie:** w panelu story przycisk "Sklonuj do następnego sprintu" - kopia story z niezamkniętymi taskami, oryginał bez zmian.
+- **Capacity:** obciążenie zespołu i przycisk "Wygeneruj raport capacity" (raport HTML dla menadżera).
+- Zmiany widać od razu, zapisują się w tle. Kropka przy wierszu: szara = czeka, niebieska = zapisuję, czerwona = błąd (na górze strony jest "Ponów").
+
+## Start
+
+Wymagania: Azure CLI z rozszerzeniem azure-devops i zalogowane `az login --allow-no-subscriptions`, plik `.env` (patrz niżej). Osobny Python nie jest potrzebny - panel działa na Pythonie wbudowanym w Azure CLI.
+
+1. Dwuklik w `panel.cmd`. Otworzy się okno terminala i przeglądarka z panelem.
+2. Zamknięcie: Ctrl+C w oknie terminala. Panel dokończy zapisy (do 30 s) i wypisze, jeśli coś się nie zapisało.
+
+Jeśli pliki `.cmd` są blokowane: zrób skrót Windows (`.lnk`) do `C:\Program Files\Microsoft SDKs\Azure\CLI2\python.exe` z argumentem `panel.py --child` i folderem startowym ustawionym na ten folder. Ścieżkę do `python.exe` sprawdzisz przez `where.exe az` (jest piętro wyżej niż `wbin\az.cmd`).
+
+Opcje: `python panel.py --mode subprocess` (gdy szybki tryb sprawia problemy), `--no-browser`, `--port 8080`, `--verbose`.
+
+Klawiatura: Enter zapisuje pole godzin, Escape cofa zmianę w polu i zamyka panel boczny, R odświeża dane z Azure.
+
 # sprint_stories.py
 
 Story z bieżącego sprintu zespołu w Azure DevOps plus suma godzin z tasków pod nimi (Original Estimate, Remaining, Completed).

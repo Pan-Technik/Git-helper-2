@@ -3,6 +3,7 @@
 
 FAKE_AZ_SCRIPT: plik JSON z listą reguł {"has": [tokeny], "stdout": obj|str, "stderr": str, "code": int, "once": bool}.
 Pierwsza reguła, której wszystkie tokeny występują w argumentach, wygrywa. "once" = reguła zużywa się po użyciu.
+"body_has": [teksty], które muszą wystąpić w pliku --in-file.
 FAKE_AZ_LOG: plik, do którego dopisywane są argumenty każdego wywołania (JSON w linii).
 """
 import json
@@ -15,8 +16,12 @@ with open(os.environ["FAKE_AZ_LOG"], "a", encoding="utf-8") as fh:
 path = os.environ["FAKE_AZ_SCRIPT"]
 with open(path, encoding="utf-8") as fh:
     rules = json.load(fh)
+body = ""
+if "--in-file" in args:
+    with open(args[args.index("--in-file") + 1], encoding="utf-8") as fh:
+        body = fh.read()
 for i, r in enumerate(rules):
-    if all(t in args for t in r.get("has", [])):
+    if all(t in args for t in r.get("has", [])) and all(t in body for t in r.get("body_has", [])):
         if r.get("once"):
             rules.pop(i)
             with open(path, "w", encoding="utf-8") as fh:
