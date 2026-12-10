@@ -76,6 +76,17 @@ class QueueTest(unittest.TestCase):
         ids = [s["id"] for s in self.store.view(mine=True)["stories"]]
         self.assertIn(story_id, ids)
 
+    def test_temp_id_used_after_creation(self):
+        _, sid = self.q.create_story({"title": "Nowa"})
+        self.q.start()
+        self.assertTrue(wait_for(self.q.idle))
+        _, tid = self.q.create_task(sid, {"title": "Później"})      # interfejs wciąż zna tylko tmp-1
+        self.q.update(sid, {"System.State": "Active"})
+        self.assertTrue(wait_for(self.q.idle))
+        self.assertEqual([o["status"] for o in self.q.ops()], ["done", "done", "done"])
+        self.assertIn(("update", 1001, {"System.State": "Active"}), self.ado.calls)
+        self.assertIn(("add_relation", 1002, "parent", 1001), self.ado.calls)
+
     def test_error_and_retry(self):
         self.ado.fail["update"] = [AzError("ERROR: Please run 'az login' to setup account.")]
         self.q.update(5, {F_DONE: 2})

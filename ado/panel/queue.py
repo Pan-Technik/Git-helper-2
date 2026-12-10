@@ -77,6 +77,7 @@ class WriteQueue:
         return op
 
     def update(self, item_id, fields):
+        item_id = self._real(item_id)   # interfejs może jeszcze używać tymczasowego ID
         fields = {k: _clean(v) for k, v in fields.items()}
         self.store.set_local(item_id, fields)
         with self._cv:
@@ -107,12 +108,14 @@ class WriteQueue:
         fields = {"System.Title": data["title"].strip()}
         if data.get("description"):
             fields[F_DESC] = text_to_html(data["description"])
+        story_id = self._real(story_id)
         tmp = self.store.add_temp_task(story_id, fields)
         with self._cv:
             op = self._add("create_task", tmp, fields=fields, story=story_id)
         return op["id"], tmp
 
     def clone_preview(self, story_id):
+        story_id = self._real(story_id)
         target = self.ado.next_iteration(self.team)
         tasks = []
         for tid in self.store.tasks_of(story_id):
@@ -124,7 +127,7 @@ class WriteQueue:
 
     def clone(self, story_id):
         with self._cv:
-            return self._add("clone", story_id)["id"]
+            return self._add("clone", self._real(story_id))["id"]
 
     def ops(self):
         with self._cv:
