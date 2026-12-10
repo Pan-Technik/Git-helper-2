@@ -11,7 +11,8 @@ import webbrowser
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from ado_common import ORG, PROJECT, SP_HOURS, TEAM, Ado, AzError, color, die, step  # noqa: E402
+from ado_common import ORG, PROJECT, SP_HOURS, TEAM, Ado, AzError  # noqa: E402
+from utils import color, die, step  # noqa: E402
 
 OP_NAMES = {"update": "zmiana", "create_story": "nowa story", "create_task": "nowy task", "clone": "klonowanie"}
 STATUS_NAMES = {"pending": "czeka", "running": "w toku", "error": "błąd"}

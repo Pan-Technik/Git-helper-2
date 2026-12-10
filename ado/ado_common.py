@@ -10,6 +10,8 @@ import tempfile
 import threading
 import time
 
+from utils import color, die, step
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -56,41 +58,16 @@ DEFAULT_STATES = {
     "Task": ["New", "Active", "Closed", "Removed"],
 }
 
-if os.name == "nt":
-    os.system("")  # włącza kolory w konsoli Windows
+def esc(text):
+    return text.replace("'", "''")
 
 
-def color(text, code):
-    return f"\033[{code}m{text}\033[0m" if sys.stdout.isatty() else text
-
-
-def die(msg):
-    print(color(msg, "31"), file=sys.stderr)
-    sys.exit(1)
-
-
-def step(msg):
-    print(color(msg, "90"), file=sys.stderr, flush=True)
-
-
-def esc(s):
-    return s.replace("'", "''")
-
-
-def num(v):
-    return float(v) if v is not None else 0.0
-
-
-def fmt_h(v):
-    return f"{v:g}"
-
-
-def plural(n, one, few, many):
-    if n == 1:
-        return f"{n} {one}"
-    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
-        return f"{n} {few}"
-    return f"{n} {many}"
+def area_filter(team_areas, prefix=""):
+    conditions = []
+    for area in (team_areas or {}).get("values", []):
+        op = "UNDER" if area.get("includeChildren") else "="
+        conditions.append(f"{prefix}[System.AreaPath] {op} '{esc(area['value'])}'")
+    return f" AND ({' OR '.join(conditions)})" if conditions else ""
 
 
 class AzError(Exception):
@@ -293,6 +270,30 @@ class Ado:
     def batch(self, ids, fields):
         return self.invoke("wit", "workitemsbatch", {"project": self.project}, body={"ids": list(ids), "fields": fields})
 
+    def batch_all(self, ids, fields):
+        result = {}
+        ids = list(ids)
+        for i in range(0, len(ids), 200):
+            for item in self.batch(ids[i:i + 200], fields).get("value", []):
+                result[item["id"]] = item["fields"]
+        return result
+
+    def stories_with_tasks(self, team, iteration_path, extra=""):
+        """Zwraca (lista ID story, {ID taska: ID story}) dla sprintu i obszarów zespołu."""
+        wiql = (
+            "SELECT [System.Id] FROM WorkItemLinks "
+            "WHERE ([Source].[System.WorkItemType] IN ('User Story', 'Product Backlog Item') "
+            f"AND [Source].[System.IterationPath] = '{esc(iteration_path)}'"
+            f"{area_filter(self.team_areas(team), '[Source].')} "
+            f"AND [Source].[System.State] <> 'Removed'{extra}) "
+            "AND ([System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward') "
+            "AND ([Target].[System.WorkItemType] = 'Task') MODE (MayContain)"
+        )
+        relations = self.wiql(wiql).get("workItemRelations", [])
+        story_ids = [r["target"]["id"] for r in relations if not r.get("rel")]
+        parent_of = {r["target"]["id"]: r["source"]["id"] for r in relations if r.get("rel")}
+        return story_ids, parent_of
+
     def states(self, wtype):
         try:
             res = self.invoke("wit", "workitemtypestates", {"project": self.project, "type": wtype})
@@ -324,3 +325,31 @@ class Ado:
     def add_relation(self, item_id, rel, target_id):
         self.run(["boards", "work-item", "relation", "add", "--id", str(item_id),
                   "--relation-type", rel, "--target-id", str(target_id)])
+
+
+# --- wspólny start skryptów
+
+def add_args(parser):
+    parser.add_argument("--org", default=ORG)
+    parser.add_argument("--project", default=PROJECT)
+    parser.add_argument("--team", default=TEAM, help="nazwa zespołu jak w Boards > Sprints (albo ADO_TEAM)")
+    parser.add_argument("--verbose", action="store_true", help="pokaż wywoływane komendy az")
+
+
+def connect(args, need_team=True):
+    if not args.org or not args.project:
+        die("Ustaw ADO_ORG i ADO_PROJECT w pliku .env (wzór: .env.example) albo podaj --org i --project.")
+    if need_team and not args.team:
+        die('Podaj zespół: ADO_TEAM="Nazwa" w pliku .env albo --team "Nazwa"')
+    ado = Ado(args.org, args.project, verbose=args.verbose)
+    ado.ensure_login()
+    return ado
+
+
+def run_script(main):
+    try:
+        main()
+    except AzError as e:
+        die(f"Błąd az:\n{e.message[:800]}\nJeśli to problem z logowaniem: az login --allow-no-subscriptions")
+    except KeyboardInterrupt:
+        die("\nPrzerwano (Ctrl+C).")

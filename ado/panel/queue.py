@@ -1,18 +1,11 @@
-import html
 import itertools
 import threading
 import time
 
 from ado_common import F_AC, F_DESC, F_SP, AzError
+from utils import text_to_html
 
 CLOSED_STATES = ("Closed", "Removed", "Done")
-
-
-def text_to_html(text):
-    text = (text or "").strip()
-    if not text or text.startswith("<"):
-        return text
-    return "<br>".join(html.escape(line, quote=False) for line in text.splitlines())
 
 
 def clean_number(value):

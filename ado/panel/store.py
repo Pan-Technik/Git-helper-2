@@ -2,7 +2,8 @@ import datetime as dt
 import itertools
 import threading
 
-from ado_common import F_AC, F_DESC, F_DONE, F_EFFORT, F_SP, esc, num
+from ado_common import F_AC, F_DESC, F_DONE, F_EFFORT, F_SP
+from utils import date_range, num, to_date
 
 FIELDS = ["System.Id", "System.WorkItemType", "System.Title", "System.State", "System.AssignedTo",
           "System.Tags", "System.Parent", F_DESC, F_AC, F_SP, F_EFFORT, F_DONE]
@@ -35,29 +36,8 @@ class SprintStore:
         if not iteration:
             raise ValueError(f"Zespół '{self.team}' nie ma ustawionego bieżącego sprintu.")
 
-        areas = []
-        for v in (self.ado.team_areas(self.team) or {}).get("values", []):
-            op = "UNDER" if v.get("includeChildren") else "="
-            areas.append(f"[Source].[System.AreaPath] {op} '{esc(v['value'])}'")
-        area_filter = f" AND ({' OR '.join(areas)})" if areas else ""
-
-        wiql = (
-            "SELECT [System.Id] FROM WorkItemLinks "
-            "WHERE ([Source].[System.WorkItemType] IN ('User Story', 'Product Backlog Item') "
-            f"AND [Source].[System.IterationPath] = '{esc(iteration['path'])}'{area_filter} "
-            "AND [Source].[System.State] <> 'Removed') "
-            "AND ([System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward') "
-            "AND ([Target].[System.WorkItemType] = 'Task') MODE (MayContain)"
-        )
-        relations = self.ado.wiql(wiql).get("workItemRelations", [])
-        story_ids = [r["target"]["id"] for r in relations if not r.get("rel")]
-        parent_of = {r["target"]["id"]: r["source"]["id"] for r in relations if r.get("rel")}
-
-        fetched = {}
-        all_ids = list(dict.fromkeys(story_ids + list(parent_of)))
-        for i in range(0, len(all_ids), 200):
-            for w in self.ado.batch(all_ids[i:i + 200], FIELDS).get("value", []):
-                fetched[w["id"]] = w["fields"]
+        story_ids, parent_of = self.ado.stories_with_tasks(self.team, iteration["path"])
+        fetched = self.ado.batch_all(story_ids + list(parent_of), FIELDS)
 
         states = self.states or {t: self.ado.states(t) for t in ("User Story", "Task")}
         area = self.ado.default_area(self.team)
@@ -180,10 +160,8 @@ class SprintStore:
         finish = attrs.get("finishDate", "")[:10]
         days_left = 0
         if finish:
-            day = max(today, dt.date.fromisoformat(start)) if start else today
-            while day <= dt.date.fromisoformat(finish):
-                days_left += day.weekday() < 5
-                day += dt.timedelta(days=1)
+            first = max(today, to_date(start)) if start else today
+            days_left = sum(1 for day in date_range(first, to_date(finish)) if day.weekday() < 5)
         return {"name": (self.iteration or {}).get("name", ""), "start": start, "finish": finish,
                 "days_left": days_left}
 

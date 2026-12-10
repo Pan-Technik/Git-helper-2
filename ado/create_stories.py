@@ -22,23 +22,18 @@ Użycie:
     python create_stories.py plan.txt --dry-run    # tylko podgląd, nic nie tworzy
 """
 import argparse
-import html
 import os
 import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ado_common import (ORG, PROJECT, TEAM, F_SP, F_EST, F_REM, F_AC,  # noqa: E402
-                        Ado, AzError, color, die, step)
+from ado_common import F_AC, F_EST, F_REM, F_SP, AzError, add_args, connect  # noqa: E402
+from utils import color, die, fmt_h, html_list, step, text_to_html, to_number  # noqa: E402
 
 PARENT = os.environ.get("ADO_PARENT", "")
 REMAINING = os.environ.get("ADO_REMAINING", "").lower() in ("1", "true", "tak", "yes")
 
 STORY_TYPE = "User Story"
-
-
-
-# ---------------------------------------------------------------- plik z planem
 
 RE_SP = re.compile(r"\[\s*(\d+(?:[.,]\d+)?)\s*sp\s*\]", re.I)
 RE_H = re.compile(r"\[\s*(\d+(?:[.,]\d+)?)\s*h\s*\]", re.I)
@@ -46,19 +41,15 @@ RE_TAG = re.compile(r"\[\s*tags?\s*:\s*([^\]]+)\]", re.I)
 RE_PARENT = re.compile(r"\[\s*parent\s*:\s*#?(\d+)\s*\]", re.I)
 
 
-def to_num(s):
-    return float(s.replace(",", "."))
-
-
 def parse_title(raw):
     """Wyciąga [3sp], [4h], [tag: a, b], [parent: 123] z tytułu."""
     item = {"sp": None, "hours": None, "tags": [], "parent": None, "desc": [], "ac": []}
     m = RE_SP.search(raw)
     if m:
-        item["sp"] = to_num(m.group(1))
+        item["sp"] = to_number(m.group(1))
     m = RE_H.search(raw)
     if m:
-        item["hours"] = to_num(m.group(1))
+        item["hours"] = to_number(m.group(1))
     for m in RE_TAG.finditer(raw):
         item["tags"] += [t.strip() for t in m.group(1).split(",") if t.strip()]
     m = RE_PARENT.search(raw)
@@ -108,26 +99,10 @@ def parse_plan(text):
     return stories, errors
 
 
-def html_lines(lines):
-    return "<br>".join(html.escape(x, quote=False) for x in lines)
-
-
-def html_list(lines):
-    return "<ul>" + "".join(f"<li>{html.escape(x, quote=False)}</li>" for x in lines) + "</ul>"
-
-
-# ---------------------------------------------------------------- main
-
-def fmt_n(v):
-    return f"{v:g}"
-
-
 def main():
     ap = argparse.ArgumentParser(description="Zakłada User Story i Taski z pliku tekstowego")
     ap.add_argument("plan", help="plik z planem (UTF-8)")
-    ap.add_argument("--org", default=ORG)
-    ap.add_argument("--project", default=PROJECT)
-    ap.add_argument("--team", default=TEAM, help="nazwa zespołu jak w Boards > Sprints (albo ADO_TEAM)")
+    add_args(ap)
     ap.add_argument("--iteration", help="ścieżka sprintu (domyślnie bieżący sprint zespołu)")
     ap.add_argument("--area", help="area path (domyślnie domyślny obszar zespołu)")
     ap.add_argument("--parent", type=int, default=int(PARENT) if PARENT.isdigit() else None,
@@ -137,7 +112,6 @@ def main():
     ap.add_argument("--no-assign", action="store_true", help="nie przypisuj do mnie")
     ap.add_argument("--dry-run", action="store_true", help="tylko podgląd, nic nie twórz")
     ap.add_argument("--yes", "-y", action="store_true", help="nie pytaj o potwierdzenie")
-    ap.add_argument("--verbose", action="store_true", help="pokaż wywoływane komendy az")
     a = ap.parse_args()
 
     with open(a.plan, encoding="utf-8-sig") as fh:
@@ -154,14 +128,8 @@ def main():
     iteration, area, me = a.iteration or "", a.area or "", ""
     ado = None
     if need_ctx:
-        if not a.org or not a.project:
-            die("Ustaw ADO_ORG i ADO_PROJECT w pliku .env (wzór: .env.example) albo podaj --org i --project.")
-        if not a.team and not (a.iteration and a.area):
-            die('Podaj zespół: ADO_TEAM="Nazwa" w pliku .env albo --team "Nazwa"\n'
-                "(albo --iteration i --area ręcznie)")
-        ado = Ado(a.org, a.project, verbose=a.verbose)
+        ado = connect(a, need_team=not (a.iteration and a.area))
         try:
-            ado.ensure_login()
             if not iteration:
                 step(f"Bieżący sprint zespołu {a.team}...")
                 it = ado.current_iteration(a.team)
@@ -189,7 +157,7 @@ def main():
     for st in stories:
         extra = []
         if st["sp"] is not None:
-            extra.append(f"{fmt_n(st['sp'])} SP")
+            extra.append(f"{fmt_h(st['sp'])} SP")
         if st["tags"]:
             extra.append("tagi: " + ", ".join(st["tags"]))
         if st["parent"]:
@@ -200,14 +168,14 @@ def main():
         if st["ac"]:
             print(f"    AC: {len(st['ac'])} kryt.")
         for t in st["tasks"]:
-            h = f"{fmt_n(t['hours'])}h" if t["hours"] is not None else "bez godzin"
+            h = f"{fmt_h(t['hours'])}h" if t["hours"] is not None else "bez godzin"
             tags = f"  tagi: {', '.join(t['tags'])}" if t["tags"] else ""
             print(f"    - Task: {t['title']}  [{h}]{tags}")
             total_h += t["hours"] or 0
             total_t += 1
     print()
     hours_to = "Original Estimate" + (" + Remaining Work" if a.remaining else "")
-    print(color(f"RAZEM: {len(stories)} story, {total_t} tasków, {fmt_n(total_h)}h ({hours_to})", "32"))
+    print(color(f"RAZEM: {len(stories)} story, {total_t} tasków, {fmt_h(total_h)}h ({hours_to})", "32"))
 
     if a.dry_run:
         print(color("Tryb --dry-run: nic nie utworzono.", "33"))
@@ -225,26 +193,26 @@ def main():
         for st in stories:
             fields = {}
             if st["sp"] is not None:
-                fields[F_SP] = fmt_n(st["sp"])
+                fields[F_SP] = fmt_h(st["sp"])
             if st["tags"]:
                 fields["System.Tags"] = "; ".join(st["tags"])
             if st["ac"]:
                 fields[F_AC] = html_list(st["ac"])
             step(f"Story: {st['title']}...")
-            sid = ado.create(STORY_TYPE, st["title"], area, iteration, me, html_lines(st["desc"]), fields)
+            sid = ado.create(STORY_TYPE, st["title"], area, iteration, me, text_to_html("\n".join(st["desc"])), fields)
             created.append(("Story", sid, st["title"]))
             if st["parent"]:
                 ado.add_relation(sid, "parent", st["parent"])
             for t in st["tasks"]:
                 tf = {}
                 if t["hours"] is not None:
-                    tf[F_EST] = fmt_n(t["hours"])
+                    tf[F_EST] = fmt_h(t["hours"])
                     if a.remaining:
-                        tf[F_REM] = fmt_n(t["hours"])
+                        tf[F_REM] = fmt_h(t["hours"])
                 if t["tags"]:
                     tf["System.Tags"] = "; ".join(t["tags"])
                 step(f"  Task: {t['title']}...")
-                tid = ado.create("Task", t["title"], area, iteration, me, html_lines(t["desc"]), tf)
+                tid = ado.create("Task", t["title"], area, iteration, me, text_to_html("\n".join(t["desc"])), tf)
                 created.append(("Task", tid, t["title"]))
                 ado.add_relation(tid, "parent", sid)
     except (AzError, KeyboardInterrupt) as e:

@@ -1,21 +1,7 @@
 #!/usr/bin/env python3
-"""
-Capacity zespołu w bieżącym sprincie: dostępne godziny każdej osoby vs zaplanowane Story Points.
+"""Capacity zespołu w bieżącym sprincie: godziny osób vs zaplanowane Story Points (taski nie są liczone).
 
-Capacity    = godziny dziennie (ustawienia Capacity sprintu w Azure DevOps)
-              x dni robocze sprintu - urlopy osoby - dni wolne zespołu.
-Zaplanowane = suma Story Points story przypisanych do osoby w sprincie.
-Obciążenie  = SP x ADO_SP_HOURS / capacity  (ADO_SP_HOURS = ile godzin to 1 SP, domyślnie 1).
-Taski nie są liczone.
-
-Konfiguracja: plik .env (patrz .env.example), zmienne środowiskowe albo --org / --project / --team.
-Korzysta z tego samego logowania co sprint_stories.py (az login, bez PAT).
-
-Użycie:
-    python capacity.py                    # tabela w terminalu + raport HTML
-    python capacity.py --no-html          # tylko terminal
-    python capacity.py --html raport.html # własna nazwa pliku
-    python capacity.py --sp-hours 6       # 1 SP = 6h (zamiast ADO_SP_HOURS)
+    python capacity.py [--no-html] [--html raport.html] [--sp-hours 6]
 """
 import argparse
 import datetime as dt
@@ -24,33 +10,20 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ado_common import (ORG, PROJECT, TEAM, SP_HOURS, F_SP, F_EFFORT,  # noqa: E402
-                        Ado, AzError, color, die, esc, num, fmt_h, plural, step)
+from ado_common import (F_EFFORT, F_SP, SP_HOURS, AzError, add_args, area_filter,  # noqa: E402
+                        connect, esc, run_script)
+from utils import (color, date_range, die, fmt_h, num, pl_date, pl_range, plural,  # noqa: E402
+                   print_table, step, to_date)
 
 DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 UNASSIGNED = "(nieprzypisane)"
 
 
-
-
-
 def try_invoke(ado, area, resource, route):
-    """Dla danych opcjonalnych (dni robocze, dni wolne): przy błędzie pusty wynik."""
     try:
         return ado.invoke(area, resource, route) or {}
     except AzError:
         return {}
-
-
-def to_date(s):
-    return dt.date.fromisoformat(s[:10])
-
-
-def date_range(start, end):
-    d = start
-    while d <= end:
-        yield d
-        d += dt.timedelta(days=1)
 
 
 def days_off_set(entries):
@@ -67,7 +40,6 @@ def as_list(res, key):
     if isinstance(res, dict):
         return res.get(key) or res.get("value") or []
     return []
-
 
 
 def load_level(pct):
@@ -90,7 +62,6 @@ class CapacityError(Exception):
 
 
 def compute(ado, team, sp_hours, progress=lambda msg: None):
-    """Capacity zespołu w bieżącym sprincie: godziny osób vs Story Points (taski nie są liczone)."""
     route_team = {"project": ado.project, "team": team}
 
     progress(f"Bieżący sprint zespołu {team}...")
@@ -127,32 +98,25 @@ def compute(ado, team, sp_hours, progress=lambda msg: None):
         p["capacity"] = p["per_day"] * p["days"]
 
     progress("Story w sprincie...")
-    tfv = ado.team_areas(team)
-    conds = []
-    for v in tfv.get("values", []):
-        op = "UNDER" if v.get("includeChildren") else "="
-        conds.append(f"[System.AreaPath] {op} '{esc(v['value'])}'")
-    area_filter = f" AND ({' OR '.join(conds)})" if conds else ""
-    wiql = (f"SELECT [System.Id] FROM workitems "
-            f"WHERE [System.WorkItemType] IN ('User Story', 'Product Backlog Item') "
-            f"AND [System.IterationPath] = '{esc(it['path'])}'{area_filter} AND [System.State] <> 'Removed'")
+    wiql = ("SELECT [System.Id] FROM workitems "
+            "WHERE [System.WorkItemType] IN ('User Story', 'Product Backlog Item') "
+            f"AND [System.IterationPath] = '{esc(it['path'])}'{area_filter(ado.team_areas(team))} "
+            "AND [System.State] <> 'Removed'")
     ids = [w["id"] for w in ado.wiql(wiql).get("workItems", [])]
 
     fields = ["System.Id", "System.Title", "System.State", "System.AssignedTo", F_SP, F_EFFORT]
-    for i in range(0, len(ids), 200):
-        for w in ado.batch(ids[i:i + 200], fields)["value"]:
-            f = w["fields"]
-            who = f.get("System.AssignedTo") or {}
-            name = who.get("displayName") or UNASSIGNED
-            p = people.setdefault((who.get("uniqueName") or name).lower(),
-                                  new_person(name, (who.get("uniqueName") or "").lower()))
-            raw = f.get(F_SP) if f.get(F_SP) is not None else f.get(F_EFFORT)
-            sp = num(raw)
-            p["sp"] += sp
-            if raw is None:
-                p["no_sp"] += 1
-            p["stories"].append({"id": w["id"], "title": f.get("System.Title", ""),
-                                 "state": f.get("System.State", ""), "sp": None if raw is None else sp})
+    for item_id, f in ado.batch_all(ids, fields).items():
+        who = f.get("System.AssignedTo") or {}
+        name = who.get("displayName") or UNASSIGNED
+        p = people.setdefault((who.get("uniqueName") or name).lower(),
+                              new_person(name, (who.get("uniqueName") or "").lower()))
+        raw = f.get(F_SP) if f.get(F_SP) is not None else f.get(F_EFFORT)
+        sp = num(raw)
+        p["sp"] += sp
+        if raw is None:
+            p["no_sp"] += 1
+        p["stories"].append({"id": item_id, "title": f.get("System.Title", ""),
+                             "state": f.get("System.State", ""), "sp": None if raw is None else sp})
 
     k = sp_hours
     for p in people.values():
@@ -180,59 +144,36 @@ def report_filename(report):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Capacity zespołu w bieżącym sprincie (Story Points vs godziny)")
-    ap.add_argument("--org", default=ORG)
-    ap.add_argument("--project", default=PROJECT)
-    ap.add_argument("--team", default=TEAM, help="nazwa zespołu jak w Boards > Sprints (albo ADO_TEAM)")
-    ap.add_argument("--sp-hours", type=float, default=SP_HOURS,
-                    help="ile godzin to 1 SP (albo ADO_SP_HOURS, domyślnie 1)")
-    ap.add_argument("--html", help="nazwa pliku raportu (domyślnie capacity-<sprint>.html)")
-    ap.add_argument("--no-html", action="store_true", help="nie twórz raportu HTML")
-    ap.add_argument("--verbose", action="store_true", help="pokaż wywoływane komendy az")
-    a = ap.parse_args()
-    if not a.org or not a.project:
-        die("Ustaw ADO_ORG i ADO_PROJECT w pliku .env (wzór: .env.example) albo podaj --org i --project.")
-    if not a.team:
-        die('Podaj zespół: ADO_TEAM="Nazwa" w pliku .env albo --team "Nazwa"')
-    if a.sp_hours <= 0:
+    parser = argparse.ArgumentParser(description="Capacity zespołu w bieżącym sprincie (Story Points vs godziny)")
+    add_args(parser)
+    parser.add_argument("--sp-hours", type=float, default=SP_HOURS, help="ile godzin to 1 SP (albo ADO_SP_HOURS)")
+    parser.add_argument("--html", help="nazwa pliku raportu (domyślnie capacity-<sprint>.html)")
+    parser.add_argument("--no-html", action="store_true", help="nie twórz raportu HTML")
+    args = parser.parse_args()
+    if args.sp_hours <= 0:
         die("--sp-hours / ADO_SP_HOURS musi być większe od zera.")
 
-    ado = Ado(a.org, a.project, verbose=a.verbose)
-    ado.ensure_login()
+    ado = connect(args)
     try:
-        report = compute(ado, a.team, a.sp_hours, progress=step)
+        report = compute(ado, args.team, args.sp_hours, progress=step)
     except CapacityError as e:
         die(str(e))
-    it, team, start, finish = report["iteration"], report["team"], report["start"], report["finish"]
-    rows, s_ = report["rows"], report["summary"]
-    k, conv = s_["k"], s_["conv"]
-    tot_cap, tot_sp, tot_pct = s_["cap"], s_["sp"], s_["pct"]
-    n_stories, n_no_sp = s_["stories"], s_["no_sp"]
-    sprint_days = range(report["ndays"])
+    rows, s = report["rows"], report["summary"]
 
-    # ---------------- terminal
     print()
-    print(color(f"Capacity: {it['name']}  ({start:%d.%m} - {finish:%d.%m}, {len(sprint_days)} dni roboczych)"
-                f"   Zespół: {team}   ({conv})", "36"))
+    print(color(f"Capacity: {report['iteration']['name']}  ({report['start']:%d.%m} - {report['finish']:%d.%m}, "
+                f"{report['ndays']} dni roboczych)   Zespół: {args.team}   ({s['conv']})", "36"))
     print()
-    cols = ["Osoba", "h/dzień", "Dni", "Capacity", "Story", "SP", "Wolne", "Obciążenie"]
+    pct = lambda v: f"{v}%" if v is not None else "-"  # noqa: E731
     table = [[p["name"], fmt_h(p["per_day"]), str(p["days"]), fmt_h(p["capacity"]) + "h", str(len(p["stories"])),
-              fmt_h(p["sp"]), fmt_h(p["free"]) + "h", f"{p['pct']}%" if p["pct"] is not None else "-"]
-             for p in rows]
-    total_row = ["RAZEM", "", "", fmt_h(tot_cap) + "h", str(n_stories), fmt_h(tot_sp),
-                 fmt_h(tot_cap - tot_sp * k) + "h", f"{tot_pct}%" if tot_pct is not None else "-"]
-    widths = [max(len(c), *(len(r[i]) for r in table + [total_row])) for i, c in enumerate(cols)]
-
-    def line(vals):
-        return "  ".join(v.ljust(widths[i]) if i == 0 else v.rjust(widths[i]) for i, v in enumerate(vals))
-
-    print(color(line(cols), "1"))
-    print("  ".join("-" * w for w in widths))
-    for p, r in zip(rows, table):
-        print(color(line(r), load_level(p["pct"])[1]) if p["pct"] is not None and p["pct"] >= 85 else line(r))
-    print("  ".join("-" * w for w in widths))
-    print(color(line(total_row), "1"))
+              fmt_h(p["sp"]), fmt_h(p["free"]) + "h", pct(p["pct"])] for p in rows]
+    total = ["RAZEM", "", "", fmt_h(s["cap"]) + "h", str(s["stories"]), fmt_h(s["sp"]),
+             fmt_h(s["cap"] - s["sp"] * s["k"]) + "h", pct(s["pct"])]
+    colors = [load_level(p["pct"])[1] if p["pct"] is not None and p["pct"] >= 85 else None for p in rows]
+    print_table(["Osoba", "h/dzień", "Dni", "Capacity", "Story", "SP", "Wolne", "Obciążenie"], table,
+                right=set(range(1, 8)), total=total, row_colors=colors)
     print()
+
     over = [p["name"] for p in rows if p["pct"] is not None and p["pct"] > 100]
     if over:
         print(color("Przeciążeni: " + ", ".join(over), "31"))
@@ -242,33 +183,15 @@ def main():
     unassigned = next((p for p in rows if p["name"] == UNASSIGNED), None)
     if unassigned:
         print(color(f"Nieprzypisane story: {len(unassigned['stories'])} ({fmt_h(unassigned['sp'])} SP)", "33"))
-    if n_no_sp:
-        print(color(f"Story bez Story Points: {n_no_sp} (liczone jako 0)", "33"))
+    if s["no_sp"]:
+        print(color(f"Story bez Story Points: {s['no_sp']} (liczone jako 0)", "33"))
 
-    # ---------------- HTML
-    if a.no_html:
+    if args.no_html:
         return
-    fname = a.html or report_filename(report)
-    base = f"https://dev.azure.com/{a.org}/{a.project}/_workitems/edit/"
+    fname = args.html or report_filename(report)
     with open(fname, "w", encoding="utf-8") as fh:
-        fh.write(render_html(report, base))
+        fh.write(render_html(report, f"https://dev.azure.com/{args.org}/{args.project}/_workitems/edit/"))
     print(f"Raport: {os.path.abspath(fname)}")
-
-
-MONTHS = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia",
-          "września", "października", "listopada", "grudnia"]
-
-
-def pl_date(d):
-    return f"{d.day} {MONTHS[d.month - 1]} {d.year}"
-
-
-def pl_range(a, b):
-    if a.year == b.year and a.month == b.month:
-        return f"{a.day}-{b.day} {MONTHS[b.month - 1]} {b.year}"
-    if a.year == b.year:
-        return f"{a.day} {MONTHS[a.month - 1]} - {b.day} {MONTHS[b.month - 1]} {b.year}"
-    return f"{pl_date(a)} - {pl_date(b)}"
 
 
 def hours_pl(h):
@@ -431,9 +354,4 @@ Zaplanowane to suma Story Points story przypisanych do osoby. Taski nie są licz
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except AzError as e:
-        die(f"Błąd az:\n{e.message[:800]}\nJeśli to problem z logowaniem: az login --allow-no-subscriptions")
-    except KeyboardInterrupt:
-        die("\nPrzerwano (Ctrl+C).")
+    run_script(main)
