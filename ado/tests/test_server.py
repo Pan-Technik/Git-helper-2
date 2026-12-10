@@ -102,10 +102,22 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(body["summary"]["sp"], 66)
 
+    def test_capacity_json_has_mail(self):
+        body = self.req("GET", "/api/capacity")[1]
+        self.assertIn("szymon@firma.pl", [r["mail"] for r in body["rows"]])
+
+    def test_favicon(self):
+        self.assertEqual(self.req("GET", "/favicon.ico", token=None)[0], 204)
+
     def test_clone_preview(self):
         st, body = self.req("GET", "/api/stories/1/clone-preview")
         self.assertEqual(st, 200)
         self.assertEqual(body["target"]["name"], "Sprint 43")
+
+    def test_me(self):
+        st, body = self.req("GET", "/api/me")
+        self.assertEqual(st, 200)
+        self.assertEqual(body, {"me": "szymon@firma.pl", "base_url": "https://dev.azure.com/Org/Proj/_workitems/edit/"})
 
     def test_index_served(self):
         st, html = self.req("GET", "/", token=None)

@@ -79,6 +79,10 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
             path = urllib.parse.unquote(url.path)
             query = urllib.parse.parse_qs(url.query)
             try:
+                if method == "GET" and path == "/favicon.ico":
+                    self.send_response(204)
+                    self.end_headers()
+                    return None
                 if method == "GET" and path in ("/", "/index.html"):
                     return self._index()
                 if method == "GET" and path.startswith("/report/"):
@@ -119,6 +123,8 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
                 return self._send(200, {"version": store.version, "ops_pending": c["pending"],
                                         "ops_error": c["error"], "mode": getattr(ado.executor, "mode", "?")
                                         if hasattr(ado, "executor") else "test"})
+            if method == "GET" and parts == ["me"]:
+                return self._send(200, {"me": store.me, "base_url": base_url})
             if method == "GET" and parts == ["state"]:
                 mine = query.get("mine", ["1"])[0] != "0"
                 return self._send(200, store.view(mine=mine))
@@ -173,7 +179,7 @@ def _capacity_json(report):
     return {"iteration": {"name": report["iteration"]["name"]}, "team": report["team"],
             "start": report["start"].isoformat(), "finish": report["finish"].isoformat(),
             "ndays": report["ndays"], "summary": report["summary"],
-            "rows": [{k: p[k] for k in ("name", "per_day", "days", "off", "capacity", "sp", "free", "pct")}
+            "rows": [{k: p[k] for k in ("name", "mail", "per_day", "days", "off", "capacity", "sp", "free", "pct")}
                      | {"stories": len(p["stories"]), "no_sp": p["no_sp"]} for p in report["rows"]]}
 
 

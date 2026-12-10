@@ -80,8 +80,8 @@ def load_level(pct):
     return "ok", "32"
 
 
-def new_person(name):
-    return {"name": name, "per_day": 0.0, "days": 0, "off": 0, "capacity": 0.0,
+def new_person(name, mail=""):
+    return {"name": name, "mail": mail, "per_day": 0.0, "days": 0, "off": 0, "capacity": 0.0,
             "sp": 0.0, "stories": [], "no_sp": 0}
 
 
@@ -118,7 +118,8 @@ def compute(ado, team, sp_hours, progress=lambda msg: None):
     for m in as_list(ado.invoke("work", "capacities", route_it), "teamMembers"):
         who = m.get("teamMember") or {}
         name = who.get("displayName") or who.get("uniqueName") or "?"
-        p = people.setdefault((who.get("uniqueName") or name).lower(), new_person(name))
+        p = people.setdefault((who.get("uniqueName") or name).lower(),
+                              new_person(name, (who.get("uniqueName") or "").lower()))
         p["per_day"] = sum(num(x.get("capacityPerDay")) for x in m.get("activities", []))
         off = days_off_set(m.get("daysOff"))
         p["days"] = len([d for d in sprint_days if d not in off])
@@ -143,7 +144,8 @@ def compute(ado, team, sp_hours, progress=lambda msg: None):
             f = w["fields"]
             who = f.get("System.AssignedTo") or {}
             name = who.get("displayName") or UNASSIGNED
-            p = people.setdefault((who.get("uniqueName") or name).lower(), new_person(name))
+            p = people.setdefault((who.get("uniqueName") or name).lower(),
+                                  new_person(name, (who.get("uniqueName") or "").lower()))
             raw = f.get(F_SP) if f.get(F_SP) is not None else f.get(F_EFFORT)
             sp = num(raw)
             p["sp"] += sp
