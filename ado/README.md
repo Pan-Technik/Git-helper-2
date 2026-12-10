@@ -62,3 +62,19 @@ python create_stories.py plan.txt --parent 123 # wspólny rodzic dla wszystkich 
 Inne opcje: `--iteration`, `--area`, `--no-assign`, `--yes`, `--verbose`.
 
 Jeśli coś się wywali w połowie, skrypt wypisze, co już zdążył utworzyć. Sprawdź to przed ponownym uruchomieniem, żeby nie było duplikatów.
+
+# capacity.py
+
+Capacity zespołu w bieżącym sprincie: ile godzin ma każda osoba, a ile ma zaplanowane. Wynik jako tabela w terminalu i raport HTML do wysłania.
+
+- **Capacity** = godziny dziennie z ustawień Capacity sprintu x dni robocze, bez urlopów osoby i dni wolnych zespołu.
+- **Zaplanowane** = Original Estimate tasków w sprincie (gdy brak: Remaining + Completed).
+- Pokazuje przeciążonych, osoby z taskami bez ustawionego capacity i nieprzypisane taski.
+
+```powershell
+python capacity.py                     # terminal + capacity-<sprint>.html
+python capacity.py --no-html           # tylko terminal
+python capacity.py --html raport.html  # własna nazwa pliku
+```
+
+Wymaga `ADO_TEAM` w `.env` (albo `--team`). Wygenerowane raporty są w `.gitignore`, bo zawierają dane z firmy.
