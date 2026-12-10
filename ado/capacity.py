@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-Capacity zespołu w bieżącym sprincie: dostępne godziny każdej osoby vs zaplanowana praca.
+Capacity zespołu w bieżącym sprincie: dostępne godziny każdej osoby vs zaplanowane Story Points.
 
-Capacity = godziny dziennie (z Azure DevOps, ustawienia Capacity sprintu)
-           x dni robocze sprintu - dni wolne osoby - dni wolne zespołu.
-Zaplanowane = Original Estimate tasków w sprincie (gdy brak: Remaining + Completed).
+Capacity    = godziny dziennie (ustawienia Capacity sprintu w Azure DevOps)
+              x dni robocze sprintu - urlopy osoby - dni wolne zespołu.
+Zaplanowane = suma Story Points story przypisanych do osoby w sprincie.
+Obciążenie  = SP x ADO_SP_HOURS / capacity  (ADO_SP_HOURS = ile godzin to 1 SP, domyślnie 1).
+Taski nie są liczone.
 
 Konfiguracja: plik .env (patrz .env.example), zmienne środowiskowe albo --org / --project / --team.
 Korzysta z tego samego logowania co sprint_stories.py (az login, bez PAT).
@@ -13,6 +15,7 @@ Użycie:
     python capacity.py                    # tabela w terminalu + raport HTML
     python capacity.py --no-html          # tylko terminal
     python capacity.py --html raport.html # własna nazwa pliku
+    python capacity.py --sp-hours 6       # 1 SP = 6h (zamiast ADO_SP_HOURS)
 """
 import argparse
 import datetime as dt
@@ -21,11 +24,22 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sprint_stories import (ORG, PROJECT, TEAM, F_EST, F_REM, F_DONE,  # noqa: E402
-                            Ado, color, die, esc, num, fmt_h)
+from sprint_stories import ORG, PROJECT, TEAM, Ado, color, die, esc, num, fmt_h  # noqa: E402
 
+F_SP = "Microsoft.VSTS.Scheduling.StoryPoints"
+F_EFFORT = "Microsoft.VSTS.Scheduling.Effort"  # odpowiednik SP w procesie Scrum
 DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 UNASSIGNED = "(nieprzypisane)"
+
+
+def env_float(name, default):
+    try:
+        return float(os.environ.get(name, "").replace(",", ".") or default)
+    except ValueError:
+        die(f"{name} musi być liczbą (teraz: {os.environ.get(name)!r})")
+
+
+SP_HOURS = env_float("ADO_SP_HOURS", 1)
 
 
 def step(msg):
@@ -77,11 +91,18 @@ def load_level(pct):
     return "ok", "32"
 
 
+def new_person(name):
+    return {"name": name, "per_day": 0.0, "days": 0, "off": 0, "capacity": 0.0,
+            "sp": 0.0, "stories": [], "no_sp": 0}
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Capacity zespołu w bieżącym sprincie")
+    ap = argparse.ArgumentParser(description="Capacity zespołu w bieżącym sprincie (Story Points vs godziny)")
     ap.add_argument("--org", default=ORG)
     ap.add_argument("--project", default=PROJECT)
     ap.add_argument("--team", default=TEAM, help="nazwa zespołu jak w Boards > Sprints (albo ADO_TEAM)")
+    ap.add_argument("--sp-hours", type=float, default=SP_HOURS,
+                    help="ile godzin to 1 SP (albo ADO_SP_HOURS, domyślnie 1)")
     ap.add_argument("--html", help="nazwa pliku raportu (domyślnie capacity-<sprint>.html)")
     ap.add_argument("--no-html", action="store_true", help="nie twórz raportu HTML")
     ap.add_argument("--verbose", action="store_true", help="pokaż wywoływane komendy az")
@@ -90,6 +111,8 @@ def main():
         die("Ustaw ADO_ORG i ADO_PROJECT w pliku .env (wzór: .env.example) albo podaj --org i --project.")
     if not a.team:
         die('Podaj zespół: ADO_TEAM="Nazwa" w pliku .env albo --team "Nazwa"')
+    if a.sp_hours <= 0:
+        die("--sp-hours / ADO_SP_HOURS musi być większe od zera.")
 
     ado = Ado(a.org, a.project, a.verbose)
     ado.ensure_login()
@@ -114,73 +137,72 @@ def main():
     step("Dni wolne zespołu...")
     route_it = dict(route_team, iterationId=it["id"])
     team_off = days_off_set((ado.invoke("work", "teamdaysoff", route_it, fail=False) or {}).get("daysOff"))
-
     sprint_days = [d for d in date_range(start, finish) if d.weekday() in working and d not in team_off]
 
     step("Capacity osób...")
-    cap_res = ado.invoke("work", "capacities", route_it)
     people = {}  # klucz: uniqueName (mail) albo nazwa
-    for m in as_list(cap_res, "teamMembers"):
+    for m in as_list(ado.invoke("work", "capacities", route_it), "teamMembers"):
         who = m.get("teamMember") or {}
         name = who.get("displayName") or who.get("uniqueName") or "?"
-        key = (who.get("uniqueName") or name).lower()
-        per_day = sum(num(x.get("capacityPerDay")) for x in m.get("activities", []))
+        p = people.setdefault((who.get("uniqueName") or name).lower(), new_person(name))
+        p["per_day"] = sum(num(x.get("capacityPerDay")) for x in m.get("activities", []))
         off = days_off_set(m.get("daysOff"))
-        days = [d for d in sprint_days if d not in off]
-        people[key] = {"name": name, "per_day": per_day, "days": len(days), "off": len(sprint_days) - len(days),
-                       "capacity": per_day * len(days), "planned": 0.0, "remaining": 0.0, "done": 0.0, "tasks": []}
+        p["days"] = len([d for d in sprint_days if d not in off])
+        p["off"] = len(sprint_days) - p["days"]
+        p["capacity"] = p["per_day"] * p["days"]
 
-    step("Taski w sprincie...")
+    step("Story w sprincie...")
     tfv = ado.team_areas(team)
     conds = []
     for v in tfv.get("values", []):
         op = "UNDER" if v.get("includeChildren") else "="
         conds.append(f"[System.AreaPath] {op} '{esc(v['value'])}'")
     area_filter = f" AND ({' OR '.join(conds)})" if conds else ""
-    wiql = (f"SELECT [System.Id] FROM workitems WHERE [System.WorkItemType] = 'Task' "
+    wiql = (f"SELECT [System.Id] FROM workitems "
+            f"WHERE [System.WorkItemType] IN ('User Story', 'Product Backlog Item') "
             f"AND [System.IterationPath] = '{esc(it['path'])}'{area_filter} AND [System.State] <> 'Removed'")
     ids = [w["id"] for w in ado.wiql(wiql).get("workItems", [])]
 
-    fields = ["System.Id", "System.Title", "System.State", "System.AssignedTo", F_EST, F_REM, F_DONE]
+    fields = ["System.Id", "System.Title", "System.State", "System.AssignedTo", F_SP, F_EFFORT]
     for i in range(0, len(ids), 200):
         for w in ado.batch(ids[i:i + 200], fields)["value"]:
             f = w["fields"]
             who = f.get("System.AssignedTo") or {}
             name = who.get("displayName") or UNASSIGNED
-            key = (who.get("uniqueName") or name).lower()
-            p = people.setdefault(key, {"name": name, "per_day": 0.0, "days": 0, "off": 0, "capacity": 0.0,
-                                        "planned": 0.0, "remaining": 0.0, "done": 0.0, "tasks": []})
-            est, rem, done = num(f.get(F_EST)), num(f.get(F_REM)), num(f.get(F_DONE))
-            planned = est if f.get(F_EST) is not None else rem + done
-            p["planned"] += planned
-            p["remaining"] += rem
-            p["done"] += done
-            p["tasks"].append({"id": w["id"], "title": f.get("System.Title", ""), "state": f.get("System.State", ""),
-                               "planned": planned, "remaining": rem})
+            p = people.setdefault((who.get("uniqueName") or name).lower(), new_person(name))
+            raw = f.get(F_SP) if f.get(F_SP) is not None else f.get(F_EFFORT)
+            sp = num(raw)
+            p["sp"] += sp
+            if raw is None:
+                p["no_sp"] += 1
+            p["stories"].append({"id": w["id"], "title": f.get("System.Title", ""),
+                                 "state": f.get("System.State", ""), "sp": None if raw is None else sp})
 
+    k = a.sp_hours
     for p in people.values():
-        p["free"] = p["capacity"] - p["planned"]
-        p["pct"] = round(100 * p["planned"] / p["capacity"]) if p["capacity"] > 0 else None
-    # najpierw najbardziej obciążeni, potem osoby bez capacity, nieprzypisane na końcu
+        p["planned_h"] = p["sp"] * k
+        p["free"] = p["capacity"] - p["planned_h"]
+        p["pct"] = round(100 * p["planned_h"] / p["capacity"]) if p["capacity"] > 0 else None
     rows = sorted(people.values(), key=lambda p: (p["name"] == UNASSIGNED, p["pct"] is None,
                                                   -(p["pct"] or 0), p["name"].lower()))
-    tot = {k: sum(p[k] for p in rows) for k in ("capacity", "planned", "remaining", "done")}
-    tot_pct = round(100 * tot["planned"] / tot["capacity"]) if tot["capacity"] else None
-    unassigned = next((p for p in rows if p["name"] == UNASSIGNED), None)
+    tot_cap = sum(p["capacity"] for p in rows)
+    tot_sp = sum(p["sp"] for p in rows)
+    tot_pct = round(100 * tot_sp * k / tot_cap) if tot_cap else None
+    n_stories = sum(len(p["stories"]) for p in rows)
+    n_no_sp = sum(p["no_sp"] for p in rows)
+    conv = f"1 SP = {fmt_h(k)}h"
 
     # ---------------- terminal
     print()
     print(color(f"Capacity: {it['name']}  ({start:%d.%m} - {finish:%d.%m}, {len(sprint_days)} dni roboczych)"
-                f"   Zespół: {team}", "36"))
+                f"   Zespół: {team}   ({conv})", "36"))
     print()
-    cols = ["Osoba", "h/dzień", "Dni", "Capacity", "Zaplanowane", "Wolne", "Obciążenie"]
-    table = []
-    for p in rows:
-        pct = f"{p['pct']}%" if p["pct"] is not None else "-"
-        table.append([p["name"], fmt_h(p["per_day"]), str(p["days"]), fmt_h(p["capacity"]) + "h",
-                      fmt_h(p["planned"]) + "h", fmt_h(p["free"]) + "h", pct])
-    total_row = ["RAZEM", "", "", fmt_h(tot["capacity"]) + "h", fmt_h(tot["planned"]) + "h",
-                 fmt_h(tot["capacity"] - tot["planned"]) + "h", f"{tot_pct}%" if tot_pct is not None else "-"]
+    cols = ["Osoba", "h/dzień", "Dni", "Capacity", "Story", "SP", "Wolne", "Obciążenie"]
+    table = [[p["name"], fmt_h(p["per_day"]), str(p["days"]), fmt_h(p["capacity"]) + "h", str(len(p["stories"])),
+              fmt_h(p["sp"]), fmt_h(p["free"]) + "h", f"{p['pct']}%" if p["pct"] is not None else "-"]
+             for p in rows]
+    total_row = ["RAZEM", "", "", fmt_h(tot_cap) + "h", str(n_stories), fmt_h(tot_sp),
+                 fmt_h(tot_cap - tot_sp * k) + "h", f"{tot_pct}%" if tot_pct is not None else "-"]
     widths = [max(len(c), *(len(r[i]) for r in table + [total_row])) for i, c in enumerate(cols)]
 
     def line(vals):
@@ -189,32 +211,36 @@ def main():
     print(color(line(cols), "1"))
     print("  ".join("-" * w for w in widths))
     for p, r in zip(rows, table):
-        _, c = load_level(p["pct"])
-        print(color(line(r), c) if p["pct"] is not None and p["pct"] >= 85 else line(r))
+        print(color(line(r), load_level(p["pct"])[1]) if p["pct"] is not None and p["pct"] >= 85 else line(r))
     print("  ".join("-" * w for w in widths))
     print(color(line(total_row), "1"))
     print()
     over = [p["name"] for p in rows if p["pct"] is not None and p["pct"] > 100]
     if over:
         print(color("Przeciążeni: " + ", ".join(over), "31"))
-    no_cap = [p["name"] for p in rows if p["capacity"] == 0 and p["planned"] > 0 and p["name"] != UNASSIGNED]
+    no_cap = [p["name"] for p in rows if p["capacity"] == 0 and p["stories"] and p["name"] != UNASSIGNED]
     if no_cap:
-        print(color("Mają taski, ale zero capacity w sprincie: " + ", ".join(no_cap), "33"))
+        print(color("Mają story, ale zero capacity w sprincie: " + ", ".join(no_cap), "33"))
+    unassigned = next((p for p in rows if p["name"] == UNASSIGNED), None)
     if unassigned:
-        print(color(f"Nieprzypisane taski: {len(unassigned['tasks'])} ({fmt_h(unassigned['planned'])}h)", "33"))
+        print(color(f"Nieprzypisane story: {len(unassigned['stories'])} ({fmt_h(unassigned['sp'])} SP)", "33"))
+    if n_no_sp:
+        print(color(f"Story bez Story Points: {n_no_sp} (liczone jako 0)", "33"))
 
     # ---------------- HTML
     if a.no_html:
         return
     fname = a.html or "capacity-" + "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in it["name"]) + ".html"
     base = f"https://dev.azure.com/{a.org}/{a.project}/_workitems/edit/"
+    summary = {"cap": tot_cap, "sp": tot_sp, "pct": tot_pct, "stories": n_stories, "no_sp": n_no_sp,
+               "k": k, "conv": conv}
     with open(fname, "w", encoding="utf-8") as fh:
-        fh.write(render_html(it, team, start, finish, len(sprint_days), rows, tot, tot_pct, base))
+        fh.write(render_html(it, team, start, finish, len(sprint_days), rows, summary, base))
     print(f"Raport: {os.path.abspath(fname)}")
 
 
-def render_html(it, team, start, finish, ndays, rows, tot, tot_pct, base):
-    e = lambda s: html.escape(str(s))  # noqa: E731
+def render_html(it, team, start, finish, ndays, rows, s, base):
+    e = lambda x: html.escape(str(x))  # noqa: E731
     now = dt.datetime.now().strftime("%d.%m.%Y %H:%M")
     body = []
     for p in rows:
@@ -222,32 +248,33 @@ def render_html(it, team, start, finish, ndays, rows, tot, tot_pct, base):
         pct = p["pct"]
         bar = min(pct, 150) / 1.5 if pct is not None else 0
         pct_txt = f"{pct}%" if pct is not None else ("-" if p["name"] == UNASSIGNED else "brak capacity")
-        tasks = "".join(
-            f"<tr><td><a href='{e(base)}{t['id']}'>#{t['id']}</a></td><td>{e(t['title'])}</td>"
-            f"<td>{e(t['state'])}</td><td class='n'>{fmt_h(t['planned'])}h</td>"
-            f"<td class='n'>{fmt_h(t['remaining'])}h</td></tr>"
-            for t in sorted(p["tasks"], key=lambda t: -t["planned"]))
-        details = (f"<details><summary>{plural(len(p['tasks']), 'task', 'taski', 'tasków')}"
-                   f" &middot; {fmt_h(p['planned'])}h</summary><table class='tasks'>"
-                   f"<tr><th>ID</th><th>Task</th><th>Stan</th><th>Plan</th><th>Pozostało</th></tr>"
-                   f"{tasks}</table></details>") if p["tasks"] else "<span class='muted'>brak tasków</span>"
-        off = (f" <span class='muted'>(urlop: {plural(p['off'], 'dzień', 'dni', 'dni')})</span>"
-               if p["off"] else "")
+        stories = "".join(
+            f"<tr><td><a href='{e(base)}{st['id']}'>#{st['id']}</a></td><td>{e(st['title'])}</td>"
+            f"<td>{e(st['state'])}</td>"
+            f"<td class='n'>{fmt_h(st['sp']) if st['sp'] is not None else '<span class=warn>brak</span>'}</td></tr>"
+            for st in sorted(p["stories"], key=lambda st: -(st["sp"] or 0)))
+        details = (f"<details><summary>{plural(len(p['stories']), 'story', 'story', 'story')}"
+                   f" &middot; {fmt_h(p['sp'])} SP</summary><table class='items'>"
+                   f"<tr><th>ID</th><th>Story</th><th>Stan</th><th class='n'>SP</th></tr>"
+                   f"{stories}</table></details>") if p["stories"] else "<span class='muted'>brak story</span>"
         if p["name"] == UNASSIGNED:
             avail = "<span class='muted'>-</span>"
         elif p["per_day"] == 0:
             avail = "<span class='muted'>nie ustawiono w Capacity</span>"
         else:
+            off = (f" <span class='muted'>(urlop: {plural(p['off'], 'dzień', 'dni', 'dni')})</span>"
+                   if p["off"] else "")
             avail = f"{fmt_h(p['per_day'])}h &times; {plural(p['days'], 'dzień', 'dni', 'dni')}{off}"
         body.append(
-            f"<tr class='{level}'><td class='who'>{e(p['name'])}</td>"
-            f"<td class='n'>{avail}</td>"
-            f"<td class='n'>{fmt_h(p['capacity'])}h</td><td class='n'>{fmt_h(p['planned'])}h</td>"
+            f"<tr class='{level}'><td class='who'>{e(p['name'])}</td><td class='n'>{avail}</td>"
+            f"<td class='n'>{fmt_h(p['capacity'])}h</td><td class='n'>{fmt_h(p['sp'])} SP</td>"
             f"<td class='n'>{fmt_h(p['free'])}h</td>"
             f"<td><div class='bar'><div class='fill' style='width:{bar:.0f}%'></div>"
             f"<div class='mark'></div></div><span class='pct'>{pct_txt}</span></td></tr>"
             f"<tr class='sub'><td></td><td colspan='5'>{details}</td></tr>")
-    tot_txt = f"{tot_pct}%" if tot_pct is not None else "-"
+    pct_txt = f"{s['pct']}%" if s["pct"] is not None else "-"
+    no_sp = f"<div class='card'><b class='warn'>{s['no_sp']}</b><span>story bez Story Points</span></div>" \
+        if s["no_sp"] else ""
     return f"""<!DOCTYPE html>
 <html lang="pl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -261,7 +288,7 @@ h1{{font-size:1.4rem;margin:0 0 .25rem}} .meta{{color:#59636e;margin-bottom:1.5r
 table{{border-collapse:collapse;width:100%}} th,td{{padding:.45rem .6rem;text-align:left;vertical-align:top}}
 th{{border-bottom:2px solid #d1d9e0;font-size:.85rem;color:#59636e}}
 tr:not(.sub) td{{border-top:1px solid #eef1f4}} .n{{text-align:right;white-space:nowrap}}
-.who{{font-weight:600}} .muted{{color:#8b949e;font-size:.85rem}}
+.who{{font-weight:600}} .muted{{color:#8b949e;font-size:.85rem}} .warn{{color:#bf8700}}
 .bar{{position:relative;display:inline-block;width:180px;height:12px;background:#eef1f4;border-radius:6px;vertical-align:middle}}
 .fill{{height:100%;border-radius:6px;background:#2da44e}}
 .mark{{position:absolute;left:66.7%;top:-3px;bottom:-3px;border-left:2px solid #1f2328}}
@@ -269,26 +296,27 @@ tr:not(.sub) td{{border-top:1px solid #eef1f4}} .n{{text-align:right;white-space
 .pełne .fill{{background:#d4a72c}} .przeciążenie .fill{{background:#cf222e}} .przeciążenie .pct{{color:#cf222e}}
 .brak .fill{{background:#8b949e}}
 .sub td{{padding-top:0}} details summary{{cursor:pointer;color:#0969da;font-size:.85rem}}
-.tasks{{width:auto;margin:.4rem 0 .6rem;font-size:.85rem}} .tasks td,.tasks th{{padding:.2rem .5rem;border:0}}
+.items{{width:auto;margin:.4rem 0 .6rem;font-size:.85rem}} .items td,.items th{{padding:.2rem .5rem;border:0}}
 tfoot td{{border-top:2px solid #d1d9e0;font-weight:700}}
 .legend{{color:#59636e;font-size:.8rem;margin-top:1rem}}
 </style></head><body>
 <h1>Capacity zespołu {e(team)}</h1>
-<div class="meta">{e(it['name'])} &middot; {start:%d.%m.%Y} - {finish:%d.%m.%Y} &middot; {ndays} dni roboczych &middot; stan na {now}</div>
+<div class="meta">{e(it['name'])} &middot; {start:%d.%m.%Y} - {finish:%d.%m.%Y} &middot; {ndays} dni roboczych &middot; {e(s['conv'])} &middot; stan na {now}</div>
 <div class="cards">
-<div class="card"><b>{fmt_h(tot['capacity'])}h</b><span>capacity zespołu</span></div>
-<div class="card"><b>{fmt_h(tot['planned'])}h</b><span>zaplanowane (Original Estimate)</span></div>
-<div class="card"><b>{tot_txt}</b><span>obciążenie</span></div>
-<div class="card"><b>{fmt_h(tot['done'])}h / {fmt_h(tot['remaining'])}h</b><span>zrobione / pozostało</span></div>
+<div class="card"><b>{fmt_h(s['cap'])}h</b><span>capacity zespołu</span></div>
+<div class="card"><b>{fmt_h(s['sp'])} SP</b><span>zaplanowane ({s['stories']} story)</span></div>
+<div class="card"><b>{pct_txt}</b><span>obciążenie</span></div>
+{no_sp}
 </div>
 <table>
 <thead><tr><th>Osoba</th><th class="n">Dostępność</th><th class="n">Capacity</th><th class="n">Zaplanowane</th><th class="n">Wolne</th><th>Obciążenie</th></tr></thead>
 <tbody>{''.join(body)}</tbody>
-<tfoot><tr><td>Razem</td><td></td><td class="n">{fmt_h(tot['capacity'])}h</td><td class="n">{fmt_h(tot['planned'])}h</td>
-<td class="n">{fmt_h(tot['capacity'] - tot['planned'])}h</td><td>{tot_txt}</td></tr></tfoot>
+<tfoot><tr><td>Razem</td><td></td><td class="n">{fmt_h(s['cap'])}h</td><td class="n">{fmt_h(s['sp'])} SP</td>
+<td class="n">{fmt_h(s['cap'] - s['sp'] * s['k'])}h</td><td>{pct_txt}</td></tr></tfoot>
 </table>
-<p class="legend">Capacity = godziny dziennie &times; dni robocze sprintu bez dni wolnych (osoby i zespołu), z ustawień Capacity w Azure DevOps.
-Zaplanowane = Original Estimate tasków w sprincie (gdy brak: pozostało + zrobione). Pionowa kreska na pasku = 100%.
+<p class="legend">Capacity = godziny dziennie &times; dni robocze sprintu bez urlopów i dni wolnych zespołu (ustawienia Capacity w Azure DevOps).
+Zaplanowane = suma Story Points story przypisanych do osoby; taski nie są liczone.
+Obciążenie = SP &times; {fmt_h(s['k'])}h / capacity. Pionowa kreska na pasku = 100%.
 Kolory: zielony &lt; 85%, żółty 85-100%, czerwony &gt; 100%.</p>
 </body></html>
 """

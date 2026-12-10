@@ -65,16 +65,18 @@ Jeśli coś się wywali w połowie, skrypt wypisze, co już zdążył utworzyć.
 
 # capacity.py
 
-Capacity zespołu w bieżącym sprincie: ile godzin ma każda osoba, a ile ma zaplanowane. Wynik jako tabela w terminalu i raport HTML do wysłania.
+Capacity zespołu w bieżącym sprincie: ile godzin ma każda osoba, a ile Story Points ma zaplanowane. Wynik jako tabela w terminalu i raport HTML do wysłania.
 
 - **Capacity** = godziny dziennie z ustawień Capacity sprintu x dni robocze, bez urlopów osoby i dni wolnych zespołu.
-- **Zaplanowane** = Original Estimate tasków w sprincie (gdy brak: Remaining + Completed).
-- Pokazuje przeciążonych, osoby z taskami bez ustawionego capacity i nieprzypisane taski.
+- **Zaplanowane** = suma Story Points story przypisanych do osoby w sprincie. Taski nie są liczone.
+- **Obciążenie** = SP x `ADO_SP_HOURS` / capacity. `ADO_SP_HOURS` to ile godzin to 1 SP (domyślnie 1).
+- Pokazuje przeciążonych, osoby ze story bez ustawionego capacity, nieprzypisane story i story bez SP.
 
 ```powershell
 python capacity.py                     # terminal + capacity-<sprint>.html
 python capacity.py --no-html           # tylko terminal
 python capacity.py --html raport.html  # własna nazwa pliku
+python capacity.py --sp-hours 6        # jednorazowo inny przelicznik niż w .env
 ```
 
 Wymaga `ADO_TEAM` w `.env` (albo `--team`). Wygenerowane raporty są w `.gitignore`, bo zawierają dane z firmy.
