@@ -1,13 +1,6 @@
-#!/usr/bin/env python3
-"""
-Panel sprintu Azure DevOps w przeglądarce.
-
-Start: dwuklik w panel.cmd albo `python panel.py`. Panel działa tylko na tym komputerze (127.0.0.1).
-Konfiguracja z .env: ADO_ORG, ADO_PROJECT, ADO_TEAM, ADO_SP_HOURS (wzór: .env.example).
-
-    python panel.py [--mode auto|inprocess|subprocess] [--no-browser] [--port N] [--verbose]
-"""
+"""Panel sprintu Azure DevOps. Start: dwuklik w panel.cmd albo `python panel.py`."""
 import argparse
+import importlib.util
 import os
 import secrets
 import shutil
@@ -18,70 +11,58 @@ import webbrowser
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from ado_common import (ORG, PROJECT, TEAM, SP_HOURS, Ado, AzError, color, die,  # noqa: E402
-                        make_executor, step)
+from ado_common import ORG, PROJECT, SP_HOURS, TEAM, Ado, AzError, color, die, step  # noqa: E402
 
-KIND_PL = {"update": "zmiana", "create_story": "nowa story", "create_task": "nowy task", "clone": "klonowanie"}
-STATUS_PL = {"pending": "czeka", "running": "w toku", "error": "błąd"}
+OP_NAMES = {"update": "zmiana", "create_story": "nowa story", "create_task": "nowy task", "clone": "klonowanie"}
+STATUS_NAMES = {"pending": "czeka", "running": "w toku", "error": "błąd"}
 
 
-def find_bundled_python(az_path):
-    """Python wbudowany w Azure CLI na Windowsie: <CLI2>\\wbin\\az.cmd -> <CLI2>\\python.exe."""
-    if not az_path or not az_path.lower().endswith(".cmd"):
+def bundled_python():
+    # Azure CLI na Windowsie ma własnego Pythona: <CLI2>\wbin\az.cmd -> <CLI2>\python.exe
+    az = shutil.which("az.cmd") or shutil.which("az")
+    if not az or not az.lower().endswith(".cmd"):
         return None
-    candidate = os.path.join(os.path.dirname(os.path.dirname(az_path)), "python.exe")
-    return candidate if os.path.isfile(candidate) else None
+    path = os.path.join(os.path.dirname(os.path.dirname(az)), "python.exe")
+    return path if os.path.isfile(path) else None
 
 
-def reexec_command(argv, current_exe, bundled, script):
-    """Komenda ponownego uruchomienia panelu na Pythonie z Azure CLI albo None, gdy niepotrzebne."""
-    if "--child" in argv or not bundled:
-        return None
-    if os.path.normcase(os.path.abspath(current_exe)) == os.path.normcase(os.path.abspath(bundled)):
-        return None
-    return [bundled, script, "--child"] + list(argv[1:])
-
-
-def unsaved_lines(ops):
-    return [f"{KIND_PL.get(o['kind'], o['kind'])} #{o['item_id']} ({STATUS_PL[o['status']]})"
-            for o in ops if o["status"] in STATUS_PL]
-
-
-def run_child(cmd):
-    """Uruchamia panel pod Pythonem z Azure CLI i czeka; Ctrl+C dostaje też dziecko, więc tylko czekamy."""
-    proc = subprocess.Popen(cmd)
+def restart_on_bundled_python():
+    python = bundled_python()
+    if not python or os.path.normcase(python) == os.path.normcase(sys.executable):
+        return
+    proc = subprocess.Popen([python, os.path.abspath(__file__), "--child"] + sys.argv[1:])
     while True:
         try:
-            return proc.wait()
+            sys.exit(proc.wait())
         except KeyboardInterrupt:
-            continue
+            pass  # Ctrl+C dostaje też proces potomny, czekamy aż skończy zapisy
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Panel sprintu Azure DevOps")
-    ap.add_argument("--mode", choices=("auto", "inprocess", "subprocess"), default="auto",
-                    help="jak wołać Azure CLI (domyślnie auto: w procesie, a gdy nie działa - osobny proces)")
-    ap.add_argument("--port", type=int, default=0, help="port (domyślnie wolny)")
-    ap.add_argument("--no-browser", action="store_true", help="nie otwieraj przeglądarki")
-    ap.add_argument("--verbose", action="store_true", help="pokaż wywoływane komendy az")
-    ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
-    a = ap.parse_args()
+    parser = argparse.ArgumentParser(description="Panel sprintu Azure DevOps")
+    parser.add_argument("--mode", choices=("auto", "inprocess", "subprocess"), default="auto")
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
 
     if not ORG or not PROJECT or not TEAM:
-        die("Brak konfiguracji. Skopiuj .env.example jako .env obok panel.py i uzupełnij ADO_ORG, ADO_PROJECT, ADO_TEAM.")
+        die("Brak konfiguracji. Skopiuj .env.example jako .env i uzupełnij ADO_ORG, ADO_PROJECT, ADO_TEAM.")
 
-    if not a.child and a.mode != "subprocess":
-        bundled = find_bundled_python(shutil.which("az") or shutil.which("az.cmd"))
-        cmd = reexec_command(sys.argv, sys.executable, bundled, os.path.abspath(__file__))
-        if cmd:
-            sys.exit(run_child(cmd))
+    if not args.child and args.mode != "subprocess":
+        restart_on_bundled_python()
 
     from panel.queue import WriteQueue
-    from panel.server import AutoRefresher, make_server
+    from panel.server import make_server, start_auto_refresh
     from panel.store import SprintStore
 
-    ado = Ado(ORG, PROJECT, make_executor(a.mode, a.verbose))
+    fast = args.mode == "inprocess" or (
+        args.mode == "auto" and importlib.util.find_spec("azure") is not None
+        and importlib.util.find_spec("azure.cli.core") is not None)
+    ado = Ado(ORG, PROJECT, verbose=args.verbose, fast=fast)
     ado.ensure_login()
+
     try:
         step("Sprawdzam, kim jesteś...")
         me = ado.me()
@@ -96,35 +77,33 @@ def main():
     queue = WriteQueue(ado, store, TEAM)
     queue.start()
     token = secrets.token_urlsafe(16)
-    srv = make_server(store, queue, ado, TEAM, SP_HOURS, HERE, token, a.port)
-    refresher = AutoRefresher(store, queue)
-    refresher.start()
-    url = f"http://127.0.0.1:{srv.server_address[1]}/?t={token}"
-    mode = getattr(ado.executor, "mode", "?")
+    server = make_server(store, queue, ado, TEAM, SP_HOURS, HERE, token, args.port)
+    start_auto_refresh(store, queue)
+
+    url = f"http://127.0.0.1:{server.server_address[1]}/?t={token}"
     print()
     print(color(f"Panel działa: {url}", "32"))
-    print(f"Azure CLI: {'w procesie (szybko)' if mode == 'inprocess' else 'osobny proces'}. "
-          f"Zamknięcie: Ctrl+C w tym oknie.")
-    if not a.no_browser:
+    print(f"Azure CLI: {'szybki tryb' if ado.fast else 'osobny proces'}. Zamknięcie: Ctrl+C w tym oknie.")
+    if not args.no_browser:
         webbrowser.open(url)
+
     try:
-        srv.serve_forever(poll_interval=0.5)
+        server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         pass
-    finally:
-        print()
-        step("Zamykam panel, kończę zapisy (do 30 s)...")
-        refresher.stop()
-        left = queue.stop(30)
-        srv.server_close()
-        lines = unsaved_lines(queue.ops())
-        if lines:
-            print(color("Nie zapisało się w Azure DevOps:", "31"))
-            for line in lines:
-                print("  " + line)
-            print("Sprawdź te elementy w Azure DevOps.")
-        elif left == 0:
-            print(color("Wszystko zapisane.", "32"))
+
+    print()
+    step("Zamykam panel, kończę zapisy (do 30 s)...")
+    queue.stop(30)
+    server.server_close()
+    unsaved = [f"{OP_NAMES.get(op['kind'], op['kind'])} #{op['item_id']} ({STATUS_NAMES[op['status']]})"
+               for op in queue.list_ops() if op["status"] in STATUS_NAMES]
+    if unsaved:
+        print(color("Nie zapisało się w Azure DevOps:", "31"))
+        for line in unsaved:
+            print("  " + line)
+    else:
+        print(color("Wszystko zapisane.", "32"))
 
 
 if __name__ == "__main__":
