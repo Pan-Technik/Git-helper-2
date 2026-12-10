@@ -1,0 +1,46 @@
+# Aliasy i ustawienia gita.
+# Podpięcie (bez nadpisywania twojego .gitconfig):
+#   git config --global include.path ~/.git-pomocy/aliases.gitconfig
+
+[alias]
+    # co się dzieje
+    pomocy = "!sh \"$HOME/.git-pomocy/git-pomocy.sh\""
+    st = status -sb
+    lg = log --oneline --graph --decorate --all -25
+    last = log -1 --stat
+    br = branch -vv
+
+    # gałęzie
+    sw = switch
+    nb = switch -c
+
+    # aktualizacja
+    up = pull --rebase --autostash
+
+    # cofanie
+    undo = reset --soft HEAD~1
+    unstage = restore --staged
+    discard = restore
+    amend = commit --amend --no-edit
+    wip = "!git add -A && git commit -m WIP"
+
+    # konflikty
+    conflicts = diff --name-only --diff-filter=U
+    ours = checkout --ours --
+    theirs = checkout --theirs --
+    mabort = merge --abort
+    rabort = rebase --abort
+    rcont = rebase --continue
+
+    # klonowanie do bieżącego albo wybranego folderu
+    cl = "!f() { cd \"${GIT_PREFIX:-.}\" && git clone \"$1\" \"${2:-.}\"; }; f"
+
+    # usuwa lokalne gałęzie skasowane na remote (tylko zmergowane)
+    gone = "!git fetch -p && git branch -vv | grep ': gone]' | awk '{print $1}' | xargs -r git branch -d"
+
+[merge]
+    conflictstyle = zdiff3
+[rerere]
+    enabled = true
+[fetch]
+    prune = true
