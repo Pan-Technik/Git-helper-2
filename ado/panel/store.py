@@ -7,7 +7,7 @@ from ado_common import F_AC, F_DESC, F_DONE, F_EFFORT, F_SP, esc, num
 
 STORY_TYPES = ("User Story", "Product Backlog Item")
 FIELDS = ["System.Id", "System.WorkItemType", "System.Title", "System.State", "System.AssignedTo",
-          "System.Tags", F_DESC, F_AC, F_SP, F_EFFORT, F_DONE]
+          "System.Tags", "System.Parent", F_DESC, F_AC, F_SP, F_EFFORT, F_DONE]
 
 
 def _who(f):
