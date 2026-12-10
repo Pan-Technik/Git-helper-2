@@ -32,3 +32,33 @@ python sprint_stories.py --csv sprint.csv # do Excela (średniki, przecinek dzie
 python sprint_stories.py --team "Nazwa"   # gdy jesteś w kilku zespołach
 python sprint_stories.py --verbose        # pokaż wywoływane komendy az
 ```
+
+# create_stories.py
+
+Zakłada User Story i Taski z pliku tekstowego, przez `az boards`. Najpierw pokazuje podgląd i pyta o potwierdzenie.
+
+Domyślnie: bieżący sprint i domyślny obszar zespołu (`ADO_TEAM` albo `--team`), przypisane do ciebie.
+
+Format pliku: zobacz `plan-przyklad.txt`.
+
+| W pliku | Pole w Azure DevOps |
+|---|---|
+| `Story: tytuł` | User Story |
+| `- Task: tytuł` | Task, podpięty pod story |
+| `[3sp]` | Story Points |
+| `[4h]` | Original Estimate taska |
+| `[tag: a, b]` | Tags |
+| `[parent: 123]` | rodzic story (np. Feature) |
+| `Opis: ...` | Description (story albo taska, kolejne linie się dopisują) |
+| `AC: ...` | Acceptance Criteria story (lista) |
+
+```powershell
+python create_stories.py plan.txt --dry-run    # tylko podgląd
+python create_stories.py plan.txt              # podgląd + pytanie [t/N]
+python create_stories.py plan.txt --remaining  # godziny także do Remaining Work (burndown)
+python create_stories.py plan.txt --parent 123 # wspólny rodzic dla wszystkich story
+```
+
+Inne opcje: `--iteration`, `--area`, `--no-assign`, `--yes`, `--verbose`.
+
+Jeśli coś się wywali w połowie, skrypt wypisze, co już zdążył utworzyć. Sprawdź to przed ponownym uruchomieniem, żeby nie było duplikatów.
