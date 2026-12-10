@@ -34,9 +34,11 @@ class ServerTest(unittest.TestCase):
         self.srv.server_close()
         self.queue.stop(1)
 
-    def req(self, method, path, body=None, token=TOKEN):
+    def req(self, method, path, body=None, token=TOKEN, host=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         headers = {"Content-Type": "application/json"}
+        if host:
+            headers["Host"] = host
         if token:
             headers["X-Panel-Token"] = token
         c.request(method, path, json.dumps(body) if body is not None else None, headers)
@@ -93,9 +95,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(os.path.isfile(body["path"]))
         self.assertTrue(body["url"].startswith("/report/capacity-"))
+        self.assertIn("t=" + TOKEN, body["url"])
         st, html = self.req("GET", body["url"], token=None)
         self.assertEqual(st, 200)
         self.assertIn("zespół zaplanowany", html)
+        name = body["url"].split("?")[0]
+        self.assertEqual(self.req("GET", name, token=None)[0], 403)   # bez tokenu w adresie
+
+    def test_rejects_foreign_host(self):
+        self.assertEqual(self.req("GET", "/api/state", host="evil.example:%d" % self.port)[0], 403)
+        self.assertEqual(self.req("GET", "/", token=None, host="evil.example")[0], 403)
+        self.assertEqual(self.req("GET", "/api/poll", host="localhost:%d" % self.port)[0], 200)
 
     def test_capacity_json(self):
         st, body = self.req("GET", "/api/capacity")

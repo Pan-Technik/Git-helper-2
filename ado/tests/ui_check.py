@@ -81,6 +81,14 @@ def main():
         pg.click("#tabCap")
         pg.wait_for_selector("table.cap")
         pg.screenshot(path=os.path.join(OUT, "5-capacity.png"), full_page=True)
+        with pg.context.expect_page() as popup:
+            pg.click("#btnReport")
+        rep = popup.value
+        rep.wait_for_load_state()
+        rep.wait_for_selector("h1")
+        assert "zespół zaplanowany" in rep.inner_text("h1"), rep.url
+        print("raport otwarty:", rep.url.split("?")[0])
+        rep.close()
         # telefon / wąsko
         pg.set_viewport_size({"width": 400, "height": 800})
         pg.click("#tabSprint")

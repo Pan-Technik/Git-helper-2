@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import secrets
 import threading
 import time
 import urllib.parse
@@ -64,8 +65,14 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
                 raise BadRequest("Oczekiwano obiektu JSON.")
             return data
 
-        def _authorized(self):
-            return self.headers.get("X-Panel-Token") == token
+        def _authorized(self, query=None):
+            given = self.headers.get("X-Panel-Token") or ((query or {}).get("t") or [""])[0]
+            return secrets.compare_digest(given.encode(), token.encode())
+
+        def _local_host(self):
+            """Ochrona przed DNS rebinding: przyjmujemy tylko Host wskazujący na ten komputer."""
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+            return host in ("127.0.0.1", "localhost")
 
         # -------------------------------------------------- routing
         def do_GET(self):
@@ -79,6 +86,8 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
             path = urllib.parse.unquote(url.path)
             query = urllib.parse.parse_qs(url.query)
             try:
+                if not self._local_host():
+                    return self._send(403, {"error": "Panel działa tylko pod adresem 127.0.0.1."})
                 if method == "GET" and path == "/favicon.ico":
                     self.send_response(204)
                     self.end_headers()
@@ -86,6 +95,8 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
                 if method == "GET" and path in ("/", "/index.html"):
                     return self._index()
                 if method == "GET" and path.startswith("/report/"):
+                    if not self._authorized(query):
+                        return self._send(403, {"error": "Brak tokenu sesji."})
                     return self._report_file(path[len("/report/"):])
                 if not path.startswith("/api/"):
                     return self._send(404, {"error": "Nie ma takiej strony."})
@@ -167,7 +178,8 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
                 full = os.path.join(report_dir, name)
                 with open(full, "w", encoding="utf-8") as fh:
                     fh.write(capacity.render_html(report, base_url))
-                return self._send(200, {"path": os.path.abspath(full), "url": "/report/" + name})
+                return self._send(200, {"path": os.path.abspath(full),
+                                        "url": "/report/" + name + "?t=" + urllib.parse.quote(token)})
             return self._send(404, {"error": "Nie ma takiego endpointu."})
 
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
