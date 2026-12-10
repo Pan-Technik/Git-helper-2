@@ -3,7 +3,7 @@
 Zakłada User Story i Taski w Azure DevOps z prostego pliku tekstowego.
 
 Logowanie z `az login` (bez PAT). Tylko biblioteka standardowa, nic nie trzeba instalować.
-Organizacja, projekt i zespół: zmienne ADO_ORG, ADO_PROJECT, ADO_TEAM albo --org / --project / --team.
+Konfiguracja: plik .env (patrz .env.example), zmienne środowiskowe albo parametry --org / --project / --team.
 
 Format pliku (wcięcia dowolne, # to komentarz):
 
@@ -31,9 +31,39 @@ import subprocess
 import sys
 import time
 
+def load_env():
+    """Wczytuje .env z bieżącego folderu i z folderu skryptu (bez nadpisywania zmiennych systemowych).
+
+    Kolejność ważności: zmienne systemowe > .env w bieżącym folderze > .env obok skryptu.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(os.getcwd(), ".env"), os.path.join(here, ".env")):
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8-sig") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                if key.startswith("export "):
+                    key = key[7:].strip()
+                val = val.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+                    val = val[1:-1]
+                elif " #" in val:
+                    val = val.split(" #", 1)[0].rstrip()
+                os.environ.setdefault(key, val)
+
+
+load_env()
+
 ORG = os.environ.get("ADO_ORG", "")
 PROJECT = os.environ.get("ADO_PROJECT", "")
 TEAM = os.environ.get("ADO_TEAM", "")
+PARENT = os.environ.get("ADO_PARENT", "")
+REMAINING = os.environ.get("ADO_REMAINING", "").lower() in ("1", "true", "tak", "yes")
 
 STORY_TYPE = "User Story"
 F_SP = "Microsoft.VSTS.Scheduling.StoryPoints"
@@ -277,8 +307,10 @@ def main():
     ap.add_argument("--team", default=TEAM, help="nazwa zespołu jak w Boards > Sprints (albo ADO_TEAM)")
     ap.add_argument("--iteration", help="ścieżka sprintu (domyślnie bieżący sprint zespołu)")
     ap.add_argument("--area", help="area path (domyślnie domyślny obszar zespołu)")
-    ap.add_argument("--parent", type=int, help="domyślny parent (np. Feature) dla wszystkich story")
-    ap.add_argument("--remaining", action="store_true", help="godziny tasków także do Remaining Work")
+    ap.add_argument("--parent", type=int, default=int(PARENT) if PARENT.isdigit() else None,
+                    help="domyślny parent (np. Feature) dla wszystkich story (albo ADO_PARENT)")
+    ap.add_argument("--remaining", action="store_true", default=REMAINING,
+                    help="godziny tasków także do Remaining Work (albo ADO_REMAINING=true)")
     ap.add_argument("--no-assign", action="store_true", help="nie przypisuj do mnie")
     ap.add_argument("--dry-run", action="store_true", help="tylko podgląd, nic nie twórz")
     ap.add_argument("--yes", "-y", action="store_true", help="nie pytaj o potwierdzenie")
@@ -300,9 +332,9 @@ def main():
     ado = None
     if need_ctx:
         if not a.org or not a.project:
-            die("Ustaw ADO_ORG i ADO_PROJECT albo podaj --org i --project.")
+            die("Ustaw ADO_ORG i ADO_PROJECT w pliku .env (wzór: .env.example) albo podaj --org i --project.")
         if not a.team and not (a.iteration and a.area):
-            die('Podaj zespół: --team "Nazwa" albo setx ADO_TEAM "Nazwa"\n'
+            die('Podaj zespół: ADO_TEAM="Nazwa" w pliku .env albo --team "Nazwa"\n'
                 "(albo --iteration i --area ręcznie)")
         ado = Ado(a.org, a.project, a.verbose)
         try:

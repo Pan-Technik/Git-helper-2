@@ -4,8 +4,8 @@ Story z bieżącego sprintu zespołu + suma godzin z tasków pod nimi.
 
 Logowanie z `az login` (bez PAT). Tylko biblioteka standardowa, nic nie trzeba instalować.
 
-Organizacja, projekt i zespół: zmienne ADO_ORG, ADO_PROJECT, ADO_TEAM
-albo --org / --project / --team.
+Konfiguracja: plik .env (patrz .env.example), zmienne środowiskowe
+albo parametry --org / --project / --team.
 
 Użycie:
     python sprint_stories.py
@@ -23,6 +23,34 @@ import subprocess
 import sys
 import tempfile
 import time
+
+def load_env():
+    """Wczytuje .env z bieżącego folderu i z folderu skryptu (bez nadpisywania zmiennych systemowych).
+
+    Kolejność ważności: zmienne systemowe > .env w bieżącym folderze > .env obok skryptu.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(os.getcwd(), ".env"), os.path.join(here, ".env")):
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8-sig") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                if key.startswith("export "):
+                    key = key[7:].strip()
+                val = val.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+                    val = val[1:-1]
+                elif " #" in val:
+                    val = val.split(" #", 1)[0].rstrip()
+                os.environ.setdefault(key, val)
+
+
+load_env()
 
 ORG = os.environ.get("ADO_ORG", "")
 PROJECT = os.environ.get("ADO_PROJECT", "")
@@ -212,9 +240,8 @@ def main():
     ap.add_argument("--verbose", action="store_true", help="pokaż wywoływane komendy az")
     a = ap.parse_args()
     if not a.org or not a.project:
-        die("Podaj organizację i projekt: ustaw ADO_ORG i ADO_PROJECT albo użyj --org i --project.\n"
-            "  setx ADO_ORG nazwa-organizacji\n  setx ADO_PROJECT nazwa-projektu\n"
-            "(po setx otwórz nowy terminal)")
+        die("Podaj organizację i projekt: skopiuj .env.example jako .env i uzupełnij,\n"
+            "albo użyj --org i --project.")
 
     ado = Ado(a.org, a.project, a.verbose)
     ado.ensure_login()
@@ -229,7 +256,7 @@ def main():
         teams = ado.my_teams()
         if teams is None:
             die("Nie udało się ustalić twojego zespołu. Podaj go przez --team \"Nazwa\"\n"
-                "albo ustaw na stałe: setx ADO_TEAM \"Nazwa\"\n"
+                "albo ustaw na stałe w pliku .env: ADO_TEAM=\"Nazwa\"\n"
                 "Nazwę znajdziesz w Azure DevOps: Boards > Sprints, lista w lewym górnym rogu.")
         if len(teams) == 1:
             team = teams[0]["name"]
@@ -238,7 +265,7 @@ def main():
             for t in teams:
                 print(f'  python sprint_stories.py --team "{t["name"]}"')
             if teams:
-                print(f'  setx ADO_TEAM "{teams[0]["name"]}"')
+                print(f'  albo w pliku .env: ADO_TEAM="{teams[0]["name"]}"')
             return
 
     # bieżący sprint

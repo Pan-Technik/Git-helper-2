@@ -11,14 +11,14 @@ Story z bieżącego sprintu zespołu w Azure DevOps plus suma godzin z tasków p
 ```powershell
 az login --allow-no-subscriptions
 az extension add --name azure-devops
-setx ADO_ORG nazwa-organizacji
-setx ADO_PROJECT nazwa-projektu
-setx ADO_TEAM "Nazwa zespołu"
+copy .env.example .env
 ```
 
-Po `setx` otwórz nowy terminal. Zamiast zmiennych możesz podawać `--org`, `--project` i `--team`.
+Uzupełnij `.env` (organizacja, projekt, zespół). Skrypty szukają `.env` w bieżącym folderze i obok siebie. Zmienne systemowe i parametry `--org`, `--project`, `--team` mają pierwszeństwo.
 
-Nazwę zespołu znajdziesz w Azure DevOps: Boards > Sprints, lista w lewym górnym rogu (albo w adresie strony, `%20` to spacja). Bez `ADO_TEAM` skrypt próbuje sam wykryć zespół, ale przy wielu zespołach to wolne i nie zawsze się udaje.
+`.env` jest w `.gitignore`, więc nazwy firmowe nie trafią do repo.
+
+Nazwę zespołu znajdziesz w Azure DevOps: Boards > Sprints, lista w lewym górnym rogu (albo w adresie strony, `%20` to spacja).
 
 Jeśli nie ma sesji `az`, skrypt zapyta, czy zalogować (`az login` w tym samym terminalu).
 
@@ -37,7 +37,7 @@ python sprint_stories.py --verbose        # pokaż wywoływane komendy az
 
 Zakłada User Story i Taski z pliku tekstowego, przez `az boards`. Najpierw pokazuje podgląd i pyta o potwierdzenie.
 
-Domyślnie: bieżący sprint i domyślny obszar zespołu (`ADO_TEAM` albo `--team`), przypisane do ciebie.
+Domyślnie: bieżący sprint i domyślny obszar zespołu, przypisane do ciebie. W `.env` możesz ustawić też `ADO_PARENT` (wspólny rodzic) i `ADO_REMAINING=true`.
 
 Format pliku: zobacz `plan-przyklad.txt`.
 
