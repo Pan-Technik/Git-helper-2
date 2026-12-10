@@ -4,8 +4,12 @@ Wspólny kod skryptów i panelu Azure DevOps.
 Dostęp do Azure DevOps tylko przez Azure CLI (`az boards`, `az devops invoke`) zalogowane `az login`.
 Konfiguracja z pliku .env (patrz .env.example) albo zmiennych środowiskowych.
 """
+import contextlib
+import importlib.util
+import io
 import json
 import os
+import threading
 import shutil
 import subprocess
 import sys
@@ -203,6 +207,97 @@ class SubprocessExecutor:
             return json.loads(out) if out.strip() else {}
         except ValueError:
             return out.strip()
+
+
+_INPROC_LOCK = threading.Lock()
+
+
+class InProcessExecutor:
+    """Polecenia az w tym samym procesie (azure.cli.core) - działa tylko na Pythonie z Azure CLI.
+
+    Szybkie (bez startu CLI), ale korzysta z wnętrzności Azure CLI. Wywołania po kolei, bo CLI
+    nie jest bezpieczne wątkowo. Limit czasu nie jest tu egzekwowany.
+    """
+
+    mode = "inprocess"
+
+    def __init__(self, verbose=False):
+        self.verbose = verbose
+
+    def run(self, args, timeout=120):
+        from azure.cli.core import get_default_cli  # ImportError -> AutoExecutor przechodzi na subprocess
+        if self.verbose:
+            step("> az (w procesie) " + " ".join(args))
+        with _INPROC_LOCK:
+            cli = get_default_cli()
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err):
+                    code = cli.invoke(list(args), out_file=io.StringIO())
+            except SystemExit as e:
+                raise AzError(err.getvalue().strip() or f"az zakończył się kodem {e.code}") from None
+        if code != 0:
+            raise AzError(err.getvalue().strip() or f"az zwrócił kod {code}")
+        res = cli.result.result if getattr(cli, "result", None) is not None else None
+        return {} if res is None else res
+
+
+class AutoExecutor:
+    """Najpierw w procesie; przy nieoczekiwanym wyjątku na stałe przechodzi na osobny proces.
+
+    AzError (błąd z Azure, np. brak sesji) nie powoduje przejścia - to nie wina sposobu wywołania.
+    """
+
+    def __init__(self, primary, fallback):
+        self.primary = primary
+        self.fallback = fallback
+        self._fallen = False
+        self.fallback_reason = ""
+
+    @property
+    def mode(self):
+        return self.fallback.mode if self._fallen else self.primary.mode
+
+    def run(self, args, timeout=120):
+        if not self._fallen:
+            try:
+                return self.primary.run(args, timeout)
+            except AzError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                self._fallen = True
+                self.fallback_reason = f"{type(e).__name__}: {e}"
+                step(f"Wywołania w procesie nie działają ({self.fallback_reason}) - przechodzę na osobny proces.")
+        return self.fallback.run(args, timeout)
+
+
+def make_executor(mode="auto", verbose=False):
+    if mode == "subprocess":
+        return SubprocessExecutor(verbose)
+    if mode == "inprocess":
+        return InProcessExecutor(verbose)
+    try:
+        available = importlib.util.find_spec("azure.cli.core") is not None
+    except Exception:  # noqa: BLE001
+        available = False
+    if not available:
+        return SubprocessExecutor(verbose)
+    return AutoExecutor(InProcessExecutor(verbose), _LazySubprocess(verbose))
+
+
+class _LazySubprocess:
+    """SubprocessExecutor tworzony dopiero przy pierwszym użyciu (szukanie az w PATH)."""
+
+    mode = "subprocess"
+
+    def __init__(self, verbose):
+        self.verbose = verbose
+        self._ex = None
+
+    def run(self, args, timeout=120):
+        if self._ex is None:
+            self._ex = SubprocessExecutor(self.verbose)
+        return self._ex.run(args, timeout)
 
 
 # ---------------------------------------------------------------- Azure DevOps
