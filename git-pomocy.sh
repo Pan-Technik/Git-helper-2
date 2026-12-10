@@ -117,15 +117,30 @@ h "Co dalej:"
 [ "$UNSTAGED" -gt 0 ] && cmd "git discard <plik>" "wyrzuć zmiany w pliku (nieodwracalne!)"
 [ "$STAGED" -gt 0 ]   && cmd "git commit -m \"opis\"" "zrób commit"
 [ "$STAGED" -gt 0 ]   && cmd "git unstage <plik>" "wyjmij plik ze stage"
-[ "$BEHIND" -gt 0 ]   && cmd "git up" "pobierz zmiany (rebase, bez merge commita)"
+[ "$BEHIND" -gt 0 ] && [ "$AHEAD" -eq 0 ] && cmd "git up" "pobierz zmiany (rebase, bez merge commita)"
 [ "$AHEAD" -gt 0 ] && [ "$BEHIND" -eq 0 ] && cmd "git push" "wypchnij swoje commity"
-[ "$AHEAD" -gt 0 ] && [ "$BEHIND" -gt 0 ] && cmd "git up, potem git push" "najpierw się zaktualizuj"
+if [ "$AHEAD" -gt 0 ] && [ "$BEHIND" -gt 0 ]; then
+    cmd "git up, potem git push" "jeśli ktoś wrzucił coś na remote"
+    cmd "git pushf" "jeśli sam zrobiłeś rebase tej gałęzi (nie na main!)"
+fi
 [ -n "$NOUP" ]        && cmd "git push -u origin $BRANCH" "pierwszy push tej gałęzi"
 [ -z "$STATUS" ] && [ "$AHEAD" -eq 0 ] && [ "$BEHIND" -eq 0 ] && [ -z "$NOUP" ] && cmd "git fetch" "sprawdź, czy na remote jest coś nowego"
 
+STASHES="$(git stash list 2>/dev/null | wc -l | tr -d ' ')"
+if [ "$STASHES" -gt 0 ]; then
+    h "Schowek:"
+    warn "  Masz $STASHES stash(y) - może zapomniana robota?"
+    cmd "git stashes" "lista"
+    cmd "git peek stash@{0}" "podgląd najnowszego"
+    cmd "git pop" "wyciągnij najnowszy"
+fi
+
 h "Zawsze pod ręką:"
 cmd "git lg"     "graf gałęzi - zobacz, co się dzieje"
+cmd "git ds"     "co pójdzie do commita"
+cmd "git save \"opis\"" "schowaj zmiany na później"
 cmd "git undo"   "cofnij ostatni commit, zmiany zostają"
 cmd "git amend"  "dopisz zmiany do ostatniego commita"
 cmd "git wip"    "szybki commit roboczy, wszystko jak leci"
 cmd "git reflog" "historia HEAD - ratunek, gdy coś 'zginęło'"
+cmd "git aliases" "wszystkie aliasy"

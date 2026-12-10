@@ -9,13 +9,28 @@
     lg = log --oneline --graph --decorate --all -25
     last = log -1 --stat
     br = branch -vv
+    ds = diff --staged
+    aliases = "!git config --get-regexp '^alias\\.' | sed 's/^alias\\.//'"
 
     # gałęzie
     sw = switch
     nb = switch -c
+    back = switch -
+    recent = for-each-ref --sort=-committerdate --count=10 --format='%(committerdate:relative)%09%(refname:short)' refs/heads/
 
-    # aktualizacja
+    # aktualizacja i push
     up = pull --rebase --autostash
+    pushf = push --force-with-lease --force-if-includes
+
+    # schowek na niedokończoną robotę
+    save = stash push -u -m
+    pop = stash pop
+    stashes = stash list
+    peek = stash show -p
+
+    # szukanie w historii
+    find = log --all --oneline -S
+    hist = log --follow -p --
 
     # cofanie
     undo = reset --soft HEAD~1

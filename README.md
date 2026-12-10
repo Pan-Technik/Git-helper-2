@@ -11,7 +11,9 @@ git clone https://github.com/Pan-Technik/git-helper-2.git "$HOME/.git-pomocy"
 git config --global include.path "~/.git-pomocy/aliases.gitconfig"
 ```
 
-W PowerShellu zamiast `$HOME` wpisz `$env:USERPROFILE`.
+`$HOME` to `C:\Users\<twój-login>`. Działa w PowerShellu i Git Bashu, w cmd zamiast tego wpisz `%USERPROFILE%`.
+
+Firmowe komputery czasem przekierowują HOME na dysk sieciowy. Sprawdzisz to przez `git config --global --list --show-origin`. Jeśli chcesz trzymać repo gdzie indziej (np. w `projects`), podaj pełną ścieżkę w `include.path` i w aliasie `pomocy`, z ukośnikami `/`.
 
 Twój `.gitconfig` dostaje tylko jedną linijkę `include`. Aktualizacja to `git -C ~/.git-pomocy pull`.
 
@@ -35,9 +37,20 @@ Jeśli firmowy `.gitconfig` ustawia `pull.rebase`, `merge.*` albo własne aliasy
 | `git lg` | graf gałęzi |
 | `git last` | ostatni commit ze zmienionymi plikami |
 | `git br` | gałęzie z upstreamem |
+| `git ds` | co pójdzie do commita |
+| `git aliases` | lista wszystkich aliasów |
 | `git sw <gałąź>` | przełącz gałąź |
 | `git nb <nazwa>` | nowa gałąź |
+| `git back` | wróć na poprzednią gałąź |
+| `git recent` | 10 ostatnio używanych gałęzi |
 | `git up` | pull z rebase, bez merge commitów |
+| `git pushf` | push po rebase; odmówi, jeśli na remote jest coś, czego nie widziałeś (nigdy na `main`) |
+| `git save "opis"` | schowaj niedokończone zmiany (stash) |
+| `git pop` | wyciągnij ostatni stash i usuń go ze schowka |
+| `git stashes` | lista stashy |
+| `git peek [stash@{n}]` | podgląd zawartości stasha |
+| `git find <tekst>` | commity, w których tekst się pojawił albo zniknął |
+| `git hist <plik>` | pełna historia zmian pliku |
 | `git undo` | cofnij ostatni commit, zmiany zostają |
 | `git unstage <plik>` | wyjmij ze stage |
 | `git discard <plik>` | wyrzuć zmiany w pliku (nieodwracalne) |
@@ -55,3 +68,10 @@ Jeśli firmowy `.gitconfig` ustawia `pull.rebase`, `merge.*` albo własne aliasy
 - Na swojej gałęzi, póki nikt jej nie pobrał: `git up` / `git rebase main`, wtedy historia jest prosta.
 - Do `main`: merge albo PR.
 - Nigdy nie rób rebase commitów, które ktoś już ma u siebie.
+- Po rebase już wypchniętej gałęzi zwykły `push` zostanie odrzucony. Użyj `git pushf`, nigdy gołego `--force`.
+
+## Stash w skrócie
+
+- `git pop` wyciąga i kasuje, `git stash apply stash@{n}` wyciąga i zostawia kopię.
+- Przy konflikcie podczas `pop` stash zostaje w schowku. Po rozwiązaniu konfliktu zrób `git stash drop`.
+- Stash da się wyciągnąć na dowolnej gałęzi. Przydaje się, gdy zacząłeś kodzić na złej.
