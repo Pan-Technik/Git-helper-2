@@ -76,6 +76,8 @@ Zmień #1234: [sp: 5] [kolumna: Code Review] [stan: Active] [tytuł: ...] [tagi:
 Sklonuj #1234
 ```
 
+Nowa story musi mieć `[parent: ...]` i `[tagi: ...]` - inaczej podgląd zwróci błąd. Copilot ma o nie dopytać; jeśli celowo bez nich, wpisuje `[parent: brak]` / `[tagi: brak]`.
+
 `ado.cmd apply plik.txt` czyta blok z pliku zamiast ze schowka, `--dry-run` tylko pokazuje podgląd.
 
 # capacity.py

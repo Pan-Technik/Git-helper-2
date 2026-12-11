@@ -117,6 +117,10 @@ def to_fields(values, board, states):
     return fields
 
 
+def is_none(value):
+    return not value or value.strip().lower() in ("brak", "-", "nie", "none")
+
+
 def apply(actions, queue, store):
     """Wrzuca akcje do kolejki zapisów panelu. Zwraca listę ID operacji."""
     op_ids = []
@@ -124,9 +128,11 @@ def apply(actions, queue, store):
     for a in actions:
         if a["kind"] == "story":
             v = a["values"]
-            data = {"title": a["title"], "sp": v.get("sp"), "tags": to_fields({"tags": v["tags"]}, board, {})["System.Tags"]
-                    if "tags" in v else "", "description": "\n".join(a["desc"]), "ac": "\n".join(a["ac"]),
-                    "parent": int(v["parent"].lstrip("#")) if v.get("parent") else None}
+            # "brak" znaczy, że świadomie nie ma parenta albo tagów
+            tags = "" if is_none(v.get("tags")) else to_fields({"tags": v["tags"]}, board, {})["System.Tags"]
+            parent = None if is_none(v.get("parent")) else int(v["parent"].lstrip("#"))
+            data = {"title": a["title"], "sp": v.get("sp"), "tags": tags, "description": "\n".join(a["desc"]),
+                    "ac": "\n".join(a["ac"]), "parent": parent}
             op_id, story_id = queue.create_story(data)
             op_ids.append(op_id)
             extra = {k: v[k] for k in ("column", "state") if k in v}
@@ -162,6 +168,12 @@ def validate(actions, store):
     for a in actions:
         try:
             if a["kind"] == "story":
+                missing = [n for n in ("parent", "tags") if n not in a["values"]]
+                if missing:
+                    raise ValueError(f"story '{a['title']}': brak {' i '.join(LABELS[n] for n in missing)} (wpisz [parent: brak] / [tagi: brak], jeśli celowo)")
+                parent = a["values"]["parent"]
+                if not is_none(parent) and not parent.lstrip("#").isdigit():
+                    raise ValueError(f"story '{a['title']}': parent musi być numerem ID, a jest: {parent}")
                 extra = {k: a["values"][k] for k in ("column", "state") if k in a["values"]}
                 to_fields(extra, board, states.get("User Story"))
                 details = describe(a["values"])
