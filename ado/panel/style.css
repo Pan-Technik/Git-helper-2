@@ -118,3 +118,11 @@ table.cap tfoot td{border-top:1px solid var(--ink);font-weight:600}
   .load{width:9rem}
 }
 @media (prefers-reduced-motion:reduce){aside.drawer{transition:none}}
+.steps{max-width:46rem;padding-left:1.25rem;margin:1rem 0}
+.steps li{margin:0 0 1.25rem;padding-left:.25rem}
+.steps .row{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-top:.5rem}
+.steps textarea{display:block;width:100%;min-height:12rem;margin-top:.5rem;border:1px solid var(--rule);border-radius:6px;
+  padding:.6rem .7rem;font:13px/1.5 Consolas,"Cascadia Mono",monospace;resize:vertical}
+.hint{color:var(--soft);font-size:13px}
+.planlist{margin:.4rem 0 0;padding-left:1.1rem}
+.planlist li{margin:.15rem 0}

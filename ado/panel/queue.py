@@ -66,7 +66,8 @@ class WriteQueue:
     def update(self, item_id, fields):
         item_id = self.real_id(item_id)
         fields = {k: clean_number(v) for k, v in fields.items()}
-        self.store.set_local(item_id, fields)
+        if item_id in self.store.items:  # element spoza bieżącego sprintu też da się zmienić
+            self.store.set_local(item_id, fields)
         with self.cond:
             # kilka szybkich zmian tego samego elementu = jeden zapis
             for op_id in self.todo:

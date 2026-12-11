@@ -23,6 +23,7 @@
   <nav class="tabs" role="tablist">
     <button type="button" role="tab" id="tabSprint" aria-selected="true">Mój sprint</button>
     <button type="button" role="tab" id="tabCap" aria-selected="false">Capacity</button>
+    <button type="button" role="tab" id="tabCopilot" aria-selected="false">Copilot</button>
   </nav>
 
   <div id="errors"></div>
@@ -31,6 +32,22 @@
   <section id="viewSprint">
     <div id="stories"></div>
     <button type="button" class="btn newstory" id="btnNewStory">Nowa story</button>
+  </section>
+
+  <section id="viewCopilot" hidden>
+    <ol class="steps">
+      <li>Skopiuj instrukcję razem z twoim sprintem i wklej ją w czat Copilota.
+        <div class="row"><button type="button" class="btn" id="btnCopyContext">Kopiuj dla Copilota</button>
+        <span id="copyMsg" class="hint"></span></div></li>
+      <li>Napisz Copilotowi zwykłym językiem, co zrobić, np. „załóż story na migrację X z trzema taskami, #1234 przesuń do Code Review”.</li>
+      <li>Wklej tutaj blok, który odpowie Copilot, i sprawdź podgląd.
+        <textarea id="planText" spellcheck="false" placeholder="Story: …&#10;  - Task: …&#10;Zmień #1234: [kolumna: Code Review]"></textarea>
+        <div class="row">
+          <button type="button" class="btn" id="btnPreview">Pokaż podgląd</button>
+          <button type="button" class="btn primary" id="btnApply" disabled>Wykonaj</button>
+        </div>
+        <div id="planResult"></div></li>
+    </ol>
   </section>
 
   <section id="viewCap" hidden>
@@ -465,9 +482,46 @@ async function makeReport() {
 // ------------------------------------------------------------ zdarzenia
 function setTab(t) {
   S.tab = t;
-  $("tabSprint").setAttribute("aria-selected", t === "sprint"); $("tabCap").setAttribute("aria-selected", t === "cap");
-  $("viewSprint").hidden = t !== "sprint"; $("viewCap").hidden = t !== "cap";
+  for (const [tab, view, name] of [["tabSprint", "viewSprint", "sprint"], ["tabCap", "viewCap", "cap"], ["tabCopilot", "viewCopilot", "copilot"]]) {
+    $(tab).setAttribute("aria-selected", t === name);
+    $(view).hidden = t !== name;
+  }
   if (t === "cap" && !S.capacity) loadCapacity(false);
+}
+
+// ------------------------------------------------------------ copilot
+async function copyContext() {
+  const msg = $("copyMsg");
+  msg.textContent = "Przygotowuję…";
+  try {
+    const r = await api("GET", "/api/copilot");
+    await navigator.clipboard.writeText(r.text);
+    msg.textContent = "Skopiowane - wklej w czat Copilota.";
+  } catch (e) { msg.textContent = "Nie udało się skopiować: " + e.message; }
+}
+function showPlan(r, applied) {
+  const box = $("planResult"); box.textContent = "";
+  if (r.errors.length) {
+    box.append(el("div", {class: "errors", role: "alert"}, el("p", {}, "Popraw albo poproś Copilota o poprawkę:"),
+      r.errors.map((e) => el("p", {}, e))));
+    $("btnApply").disabled = true;
+    return;
+  }
+  box.append(el("p", {class: "hint"}, applied ? "Wysłane do zapisu - postęp widać u góry strony i w zakładce Mój sprint." : "Zostanie wykonane:"),
+    el("ul", {class: "planlist"}, r.lines.map((l) => el("li", {}, l))));
+  $("btnApply").disabled = applied;
+}
+async function previewPlan() {
+  try { showPlan(await api("POST", "/api/plan/preview", {text: $("planText").value}), false); }
+  catch (e) { showPlan({errors: [e.message], lines: []}); }
+}
+async function applyPlan() {
+  $("btnApply").disabled = true;
+  try {
+    const r = await api("POST", "/api/plan/apply", {text: $("planText").value});
+    showPlan(r, !r.errors.length);
+    if (!r.errors.length) { $("planText").value = ""; poll(); }
+  } catch (e) { showPlan({errors: [e.message], lines: []}); }
 }
 function setMine(m) {
   S.mine = m; $("btnMine").setAttribute("aria-pressed", m); $("btnAll").setAttribute("aria-pressed", !m);
@@ -484,6 +538,11 @@ $("btnAll").onclick = () => setMine(false);
 $("btnRefresh").onclick = refresh;
 $("tabSprint").onclick = () => setTab("sprint");
 $("tabCap").onclick = () => setTab("cap");
+$("tabCopilot").onclick = () => setTab("copilot");
+$("btnCopyContext").onclick = copyContext;
+$("btnPreview").onclick = previewPlan;
+$("btnApply").onclick = applyPlan;
+$("planText").addEventListener("input", () => { $("btnApply").disabled = true; });
 $("btnNewStory").onclick = () => openStory(null);
 $("btnReport").onclick = makeReport;
 $("btnCapRefresh").onclick = () => loadCapacity(true);

@@ -8,6 +8,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import capacity
+import plan
 from ado_common import F_AC, F_DESC, F_DONE, F_SP, AzError
 
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -167,6 +168,18 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
 
             if route == ("POST", "ops", 3) and parts[2] == "retry":
                 return self.send(200, {"ok": queue.retry(int(parts[1]))})
+
+            if route == ("GET", "copilot", 1):
+                return self.send(200, {"text": plan.copilot_context(store.view(mine=True))})
+            if route == ("POST", "plan", 2) and parts[1] in ("preview", "apply"):
+                actions, errors = plan.parse(self.read_json().get("text") or "")
+                lines, more_errors = plan.validate(actions, store)
+                errors += more_errors
+                if not actions and not errors:
+                    errors.append("Nie znalazłam żadnej operacji. Wklej blok od Copilota.")
+                if parts[1] == "apply" and not errors:
+                    return self.send(200, {"lines": lines, "errors": [], "op_ids": plan.apply(actions, queue, store)})
+                return self.send(200, {"lines": lines, "errors": errors})
 
             if route == ("GET", "capacity", 1):
                 return self.send(200, capacity_json(capacity_report(query.get("fresh", ["0"])[0] == "1")))

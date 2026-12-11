@@ -2,8 +2,9 @@
 
 Panel w przeglądarce do codziennej pracy w Azure DevOps, bez lagów strony Azure. Działa tylko na twoim komputerze.
 
-- **Mój sprint:** story z bieżącego sprintu i ich taski. Stan i zrobione godziny zmieniasz w wierszu (są też przyciski +0,5 / +1), task dodajesz w jednej linii, story w panelu bocznym. Przy każdej story postęp: zrobione godziny tasków względem SP.
-- **Klonowanie:** w panelu story przycisk "Sklonuj do następnego sprintu" - kopia story z niezamkniętymi taskami, oryginał bez zmian.
+- **Mój sprint:** story z bieżącego sprintu i ich taski. W wierszu story zmieniasz SP, kolumnę tablicy i stan (kolumna sama ustawia stan, tak jak w Azure). W wierszu taska: checkbox zamknięcia, stan i zrobione godziny (+0,5 / +1). Task dodajesz w jednej linii, story edytujesz po kliknięciu tytułu. Przy każdej story postęp: zrobione godziny tasków względem SP.
+- **Klonowanie:** "Sklonuj" przy story - kopia z niezamkniętymi taskami w następnym sprincie, oryginał bez zmian.
+- **Copilot:** zakładka z instrukcją dla Copilota i miejscem na jego odpowiedź (patrz niżej).
 - **Capacity:** obciążenie zespołu i przycisk "Wygeneruj raport capacity" (raport HTML dla menadżera).
 - Zmiany widać od razu, zapisują się w tle. Kropka przy wierszu: szara = czeka, niebieska = zapisuję, czerwona = błąd (na górze strony jest "Ponów").
 
@@ -55,35 +56,27 @@ python sprint_stories.py --team "Nazwa"   # gdy jesteś w kilku zespołach
 python sprint_stories.py --verbose        # pokaż wywoływane komendy az
 ```
 
-# create_stories.py
+# Copilot
 
-Zakłada User Story i Taski z pliku tekstowego, przez `az boards`. Najpierw pokazuje podgląd i pyta o potwierdzenie.
+Copilot nie ma dostępu do Azure DevOps, więc działa przez kopiuj-wklej:
 
-Domyślnie: bieżący sprint i domyślny obszar zespołu, przypisane do ciebie. W `.env` możesz ustawić też `ADO_PARENT` (wspólny rodzic) i `ADO_REMAINING=true`.
+1. **Kopiuj dla Copilota** (zakładka Copilot w panelu albo `ado.cmd kontekst`) - do schowka trafia instrukcja (`copilot_instrukcja.md`) i lista twoich story z ID, kolumnami, stanami i SP. Wklej to w czat Copilota.
+2. Napisz Copilotowi, co zrobić, np. "załóż story na migrację X z trzema taskami, #1234 przesuń do Code Review i daj 5 SP".
+3. Copilot odpowie blokiem w prostym formacie. Skopiuj go i wklej w panelu (**Pokaż podgląd**, potem **Wykonaj**) albo odpal `ado.cmd apply` (czyta schowek, pokazuje podgląd i pyta [t/N]).
 
-Format pliku: zobacz `plan-przyklad.txt`.
+Format:
 
-| W pliku | Pole w Azure DevOps |
-|---|---|
-| `Story: tytuł` | User Story |
-| `- Task: tytuł` | Task, podpięty pod story |
-| `[3sp]` | Story Points |
-| `[4h]` | Original Estimate taska |
-| `[tag: a, b]` | Tags |
-| `[parent: 123]` | rodzic story (np. Feature) |
-| `Opis: ...` | Description (story albo taska, kolejne linie się dopisują) |
-| `AC: ...` | Acceptance Criteria story (lista) |
-
-```powershell
-python create_stories.py plan.txt --dry-run    # tylko podgląd
-python create_stories.py plan.txt              # podgląd + pytanie [t/N]
-python create_stories.py plan.txt --remaining  # godziny także do Remaining Work (burndown)
-python create_stories.py plan.txt --parent 123 # wspólny rodzic dla wszystkich story
+```
+Story: Tytuł [sp: 3] [kolumna: Doing] [tagi: GCP, Backend] [parent: 123456]
+  Opis: tekst
+  AC: kryterium
+  - Task: tytuł taska
+Task do #1234: tytuł taska w istniejącej story
+Zmień #1234: [sp: 5] [kolumna: Code Review] [stan: Active] [tytuł: ...] [tagi: ...] [zrobione: 3]
+Sklonuj #1234
 ```
 
-Inne opcje: `--iteration`, `--area`, `--no-assign`, `--yes`, `--verbose`.
-
-Jeśli coś się wywali w połowie, skrypt wypisze, co już zdążył utworzyć. Sprawdź to przed ponownym uruchomieniem, żeby nie było duplikatów.
+`ado.cmd apply plik.txt` czyta blok z pliku zamiast ze schowka, `--dry-run` tylko pokazuje podgląd.
 
 # capacity.py
 
