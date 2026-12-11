@@ -163,7 +163,7 @@ async function retry(id) { try { await api("POST", `/api/ops/${id}/retry`); poll
 // ------------------------------------------------------------ lista story
 function editingInList() {
   const a = document.activeElement;
-  return a && $("stories").contains(a) && (a.tagName === "INPUT" || a.tagName === "SELECT");
+  return a && $("stories").contains(a) && a.tagName === "INPUT" && a.type === "text";
 }
 function renderStories() {
   if (!S.data) return;
@@ -214,12 +214,27 @@ function storyBlock(st, ops) {
   return block;
 }
 
+const CLOSED = ["Closed", "Done", "Removed"];
+
+function closeState() {
+  const states = S.data.states.Task || [];
+  return states.includes("Closed") ? "Closed" : states.includes("Done") ? "Done" : "Closed";
+}
+function reopenState() {
+  const states = S.data.states.Task || [];
+  return states.includes("Active") ? "Active" : states.find((s) => !CLOSED.includes(s)) || "New";
+}
+
 function taskRow(t, ops) {
+  const closed = CLOSED.includes(t.state);
+  const check = el("input", {type: "checkbox", class: "check", checked: closed, "aria-label": "Zamknięty: " + t.title,
+    onchange: (e) => change(t, {"System.State": e.target.checked ? closeState() : reopenState()})});
   const input = el("input", {type: "text", inputmode: "decimal", value: fmt(t.done), "aria-label": "Zrobione godziny: " + t.title,
     onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = fmt(t.done); e.target.removeAttribute("aria-invalid"); e.target.blur(); } },
     onblur: (e) => commitDone(t, e.target)});
   const url = typeof t.id === "number" ? itemUrl(t.id) : null;
-  return el("div", {class: "trow" + (t.assigned_me ? " mine-task" : "")},
+  return el("div", {class: "trow" + (t.assigned_me ? " mine-task" : "") + (closed ? " closed" : "")},
+    check,
     el("div", {class: "ttitle", title: t.title},
        url ? el("a", {class: "id", href: url, target: "_blank", rel: "noopener"}, "#" + t.id) : null,
        t.title, t.assigned && !t.assigned_me ? el("span", {class: "who"}, t.assigned) : null),
@@ -227,7 +242,6 @@ function taskRow(t, ops) {
     el("div", {class: "done"}, input, el("span", {}, "h"),
        el("button", {type: "button", class: "plus", title: "Dodaj pół godziny", onclick: () => bump(t, 0.5)}, "+0,5"),
        el("button", {type: "button", class: "plus", title: "Dodaj godzinę", onclick: () => bump(t, 1)}, "+1")),
-    el("span"),
     dotFor(t, ops));
 }
 
