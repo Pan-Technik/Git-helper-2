@@ -1,5 +1,6 @@
 """Wspólny kod skryptów i panelu: konfiguracja z .env i wywołania Azure CLI."""
 import json
+import locale
 import os
 import shutil
 import subprocess
@@ -105,11 +106,18 @@ def kill_tree(proc):
         proc.kill()
 
 
+def decode(data):
+    # az.cmd odpala Pythona w trybie izolowanym (-I), więc nie da się mu wymusić UTF-8
+    # i na Windowsie pisze w kodowaniu systemu (cp1250) - wtedy czytamy w tym kodowaniu
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode(locale.getpreferredencoding(False) or "cp1250", "replace")
+
+
 def run_az(az, args, timeout=120):
     """Zwraca (kod, stdout, stderr); kod None, gdy minął limit czasu."""
-    # bez PYTHONIOENCODING az na Windowsie pisze do potoku w cp1250 i polskie znaki się sypią
-    env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", AZURE_CORE_NO_COLOR="1",
-               PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", AZURE_CORE_NO_COLOR="1")
     if os.name == "nt" and az.lower().endswith((".cmd", ".bat")):
         cmd, extra = win_cmdline([az] + args), {}
     else:
@@ -130,7 +138,7 @@ def run_az(az, args, timeout=120):
     except KeyboardInterrupt:
         kill_tree(proc)
         raise
-    return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+    return proc.returncode, decode(out), decode(err)
 
 
 class Ado:
