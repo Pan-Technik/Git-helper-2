@@ -14,6 +14,8 @@ from ado_common import F_AC, F_DESC, F_DONE, F_SP, AzError
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_FILES = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
                 "/style.css": ("style.css", "text/css")}
+for _name in ("common", "sync", "sprint", "story", "capacity", "copilot", "main"):
+    STATIC_FILES[f"/js/{_name}.js"] = (f"js/{_name}.js", "text/javascript")
 EDITABLE_FIELDS = {"System.Title", "System.State", "System.Tags", F_DONE, F_SP, F_DESC, F_AC}
 REPORT_NAME = re.compile(r"^capacity-[A-Za-z0-9_\-]+\.html$")
 
