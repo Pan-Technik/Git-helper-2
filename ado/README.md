@@ -14,9 +14,9 @@ Wymagania: Azure CLI z rozszerzeniem azure-devops i zalogowane `az login --allow
 1. Dwuklik w `panel.cmd`. Otworzy się okno terminala i przeglądarka z panelem.
 2. Zamknięcie: Ctrl+C w oknie terminala. Panel dokończy zapisy (do 30 s) i wypisze, jeśli coś się nie zapisało.
 
-Jeśli pliki `.cmd` są blokowane: zrób skrót Windows (`.lnk`) do `C:\Program Files\Microsoft SDKs\Azure\CLI2\python.exe` z argumentem `panel.py --child` i folderem startowym ustawionym na ten folder. Ścieżkę do `python.exe` sprawdzisz przez `where.exe az` (jest piętro wyżej niż `wbin\az.cmd`).
+Jeśli pliki `.cmd` są blokowane: zrób skrót Windows (`.lnk`) do `C:\Program Files\Microsoft SDKs\Azure\CLI2\python.exe` z argumentem `panel.py` i folderem startowym ustawionym na ten folder. Ścieżkę do `python.exe` sprawdzisz przez `where.exe az` (jest piętro wyżej niż `wbin\az.cmd`).
 
-Opcje: `python panel.py --mode subprocess` (gdy szybki tryb sprawia problemy), `--no-browser`, `--port 8080`, `--verbose`.
+Opcje: `--no-browser`, `--port 8080`, `--verbose` (pokazuje każde wywołanie az).
 
 Klawiatura: Enter zapisuje pole godzin, Escape cofa zmianę w polu i zamyka panel boczny, R odświeża dane z Azure.
 

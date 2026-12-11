@@ -1,10 +1,7 @@
 """Panel sprintu Azure DevOps. Start: dwuklik w panel.cmd albo `python panel.py`."""
 import argparse
-import importlib.util
 import os
 import secrets
-import shutil
-import subprocess
 import sys
 import webbrowser
 
@@ -18,50 +15,21 @@ OP_NAMES = {"update": "zmiana", "create_story": "nowa story", "create_task": "no
 STATUS_NAMES = {"pending": "czeka", "running": "w toku", "error": "błąd"}
 
 
-def bundled_python():
-    # Azure CLI na Windowsie ma własnego Pythona: <CLI2>\wbin\az.cmd -> <CLI2>\python.exe
-    az = shutil.which("az.cmd") or shutil.which("az")
-    if not az or not az.lower().endswith(".cmd"):
-        return None
-    path = os.path.join(os.path.dirname(os.path.dirname(az)), "python.exe")
-    return path if os.path.isfile(path) else None
-
-
-def restart_on_bundled_python():
-    python = bundled_python()
-    if not python or os.path.normcase(python) == os.path.normcase(sys.executable):
-        return
-    proc = subprocess.Popen([python, os.path.abspath(__file__), "--child"] + sys.argv[1:])
-    while True:
-        try:
-            sys.exit(proc.wait())
-        except KeyboardInterrupt:
-            pass  # Ctrl+C dostaje też proces potomny, czekamy aż skończy zapisy
-
-
 def main():
     parser = argparse.ArgumentParser(description="Panel sprintu Azure DevOps")
-    parser.add_argument("--mode", choices=("auto", "inprocess", "subprocess"), default="auto")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--verbose", action="store_true")
-    parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if not ORG or not PROJECT or not TEAM:
         die("Brak konfiguracji. Skopiuj .env.example jako .env i uzupełnij ADO_ORG, ADO_PROJECT, ADO_TEAM.")
 
-    if not args.child and args.mode != "subprocess":
-        restart_on_bundled_python()
-
     from panel.queue import WriteQueue
     from panel.server import make_server, start_auto_refresh
     from panel.store import SprintStore
 
-    fast = args.mode == "inprocess" or (
-        args.mode == "auto" and importlib.util.find_spec("azure") is not None
-        and importlib.util.find_spec("azure.cli.core") is not None)
-    ado = Ado(ORG, PROJECT, verbose=args.verbose, fast=fast)
+    ado = Ado(ORG, PROJECT, verbose=args.verbose)
     ado.ensure_login()
 
     try:
@@ -84,7 +52,7 @@ def main():
     url = f"http://127.0.0.1:{server.server_address[1]}/?t={token}"
     print()
     print(color(f"Panel działa: {url}", "32"))
-    print(f"Azure CLI: {'szybki tryb' if ado.fast else 'osobny proces'}. Zamknięcie: Ctrl+C w tym oknie.")
+    print("Zamknięcie: Ctrl+C w tym oknie.")
     if not args.no_browser:
         webbrowser.open(url)
 

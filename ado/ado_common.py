@@ -1,13 +1,10 @@
 """Wspólny kod skryptów i panelu: konfiguracja z .env i wywołania Azure CLI."""
-import contextlib
-import io
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 from utils import color, die, step
@@ -131,37 +128,14 @@ def run_az(az, args, timeout=120):
     return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
-_cli_lock = threading.Lock()
-
-
 class Ado:
-    def __init__(self, org, project, verbose=False, fast=False):
+    def __init__(self, org, project, verbose=False):
         self.org = org
         self.org_url = f"https://dev.azure.com/{org}"
         self.project = project
         self.verbose = verbose
-        # fast = Azure CLI wołane w tym samym procesie (działa tylko na Pythonie z Azure CLI)
-        self.fast = fast
         self.az = None
-
-    @property
-    def mode(self):
-        return "inprocess" if self.fast else "subprocess"
-
-    def _run_fast(self, args):
-        from azure.cli.core import get_default_cli
-        with _cli_lock:
-            cli = get_default_cli()
-            err = io.StringIO()
-            try:
-                with contextlib.redirect_stderr(err):
-                    code = cli.invoke(args, out_file=io.StringIO())
-            except SystemExit as e:
-                raise AzError(err.getvalue().strip() or f"az zakończył się kodem {e.code}") from None
-        if code != 0:
-            raise AzError(err.getvalue().strip() or f"az zwrócił kod {code}")
-        result = cli.result.result if cli.result is not None else None
-        return {} if result is None else result
+        self.areas = {}
 
     def _run_process(self, args, timeout):
         self.az = self.az or az_path()
@@ -179,14 +153,6 @@ class Ado:
         args = list(args) + (["--org", self.org_url] if org else []) + ["--output", "json", "--only-show-errors"]
         if self.verbose:
             step("> az " + " ".join(args))
-        if self.fast:
-            try:
-                return self._run_fast(args)
-            except AzError:
-                raise
-            except Exception as e:
-                step(f"Szybki tryb nie działa ({type(e).__name__}: {e}), przechodzę na osobny proces.")
-                self.fast = False
         return self._run_process(args, timeout)
 
     def invoke(self, area, resource, route, query=None, body=None, version="7.1", timeout=120):
@@ -259,7 +225,9 @@ class Ado:
         return res[0] if res else None
 
     def team_areas(self, team):
-        return self.run(["boards", "area", "team", "list", "--team", team, "--project", self.project])
+        if team not in self.areas:
+            self.areas[team] = self.run(["boards", "area", "team", "list", "--team", team, "--project", self.project])
+        return self.areas[team]
 
     def default_area(self, team):
         return (self.team_areas(team) or {}).get("defaultValue") or ""

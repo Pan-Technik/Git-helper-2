@@ -125,7 +125,7 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
             if route == ("GET", "poll", 1):
                 counts = queue.counts()
                 return self.send(200, {"version": store.version, "ops_pending": counts["pending"],
-                                       "ops_error": counts["error"], "mode": ado.mode})
+                                       "ops_error": counts["error"]})
             if route == ("GET", "me", 1):
                 return self.send(200, {"me": store.me, "base_url": work_item_url})
             if route == ("GET", "state", 1):

@@ -15,5 +15,5 @@ if not defined PYEXE (
   pause
   exit /b 1
 )
-"%PYEXE%" panel.py --child %*
+"%PYEXE%" panel.py %*
 if errorlevel 1 pause
