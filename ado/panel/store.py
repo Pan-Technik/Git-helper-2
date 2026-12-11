@@ -2,7 +2,7 @@ import datetime as dt
 import itertools
 import threading
 
-from ado_common import F_AC, F_DESC, F_DONE, F_EFFORT, F_SP
+from ado_common import F_AC, F_DESC, F_DONE, F_EFFORT, F_SP, AzError
 from utils import date_range, num, to_date
 
 FIELDS = ["System.Id", "System.WorkItemType", "System.Title", "System.State", "System.AssignedTo",
@@ -26,6 +26,7 @@ class SprintStore:
         self.iteration = None
         self.area = ""
         self.states = {}
+        self.board = None  # {"field": pole kolumny, "columns": [{"name", "state"}]}
         self.items = {}    # id -> {"type", "fields", "story"}
         self.order = []    # kolejność story
         self.pending = {}  # id -> {pole: wartość}
@@ -36,8 +37,15 @@ class SprintStore:
         if not iteration:
             raise ValueError(f"Zespół '{self.team}' nie ma ustawionego bieżącego sprintu.")
 
+        if self.board is None:
+            try:
+                self.board = self.ado.story_board(self.team) or {}
+            except AzError:
+                self.board = {}
+        fields = FIELDS + ([self.board["field"]] if self.board else [])
+
         story_ids, parent_of = self.ado.stories_with_tasks(self.team, iteration["path"])
-        fetched = self.ado.batch_all(story_ids + list(parent_of), FIELDS)
+        fetched = self.ado.batch_all(story_ids + list(parent_of), fields)
 
         states = self.states or {t: self.ado.states(t) for t in ("User Story", "Task")}
         area = self.ado.default_area(self.team)
@@ -148,6 +156,7 @@ class SprintStore:
             "ac": f.get(F_AC) or "",
             "assigned": assignee(f).get("displayName", ""),
             "assigned_me": self.is_me(f),
+            "column": f.get(self.board["field"], "") if self.board else "",
             "tasks": tasks,
             "progress": {"done_h": sum(num(t["done"]) for t in tasks), "plan_h": num(sp) * self.sp_hours},
             "pending": sorted(self.pending.get(story_id, {})),
@@ -171,4 +180,4 @@ class SprintStore:
             if mine:
                 stories = [s for s in stories if s["assigned_me"] or any(t["assigned_me"] for t in s["tasks"])]
             return {"sprint": self.sprint_view(dt.date.today()), "states": self.states,
-                    "stories": stories, "version": self.version}
+                    "board": self.board or None, "stories": stories, "version": self.version}

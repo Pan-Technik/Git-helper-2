@@ -50,6 +50,9 @@ F_DONE = "Microsoft.VSTS.Scheduling.CompletedWork"
 F_AC = "Microsoft.VSTS.Common.AcceptanceCriteria"
 F_DESC = "System.Description"
 
+STORY_TYPES = ("User Story", "Product Backlog Item")
+CLOSED_STATES = ("Closed", "Removed", "Done")
+
 DEFAULT_STATES = {
     "User Story": ["New", "Active", "Resolved", "Closed", "Removed"],
     "Task": ["New", "Active", "Closed", "Removed"],
@@ -295,6 +298,54 @@ class Ado:
     def add_relation(self, item_id, rel, target_id):
         self.run(["boards", "work-item", "relation", "add", "--id", str(item_id),
                   "--relation-type", rel, "--target-id", str(target_id)])
+
+    def get_item(self, item_id):
+        return self.run(["boards", "work-item", "show", "--id", str(item_id), "--expand", "relations"])
+
+    def story_board(self, team):
+        """Tablica (Kanban) story zespołu: pole kolumny i kolumny ze stanem, który nadają."""
+        route = {"project": self.project, "team": team}
+        for board in self.invoke("work", "boards", route).get("value", []):
+            detail = self.invoke("work", "boards", dict(route, id=board["id"]))
+            columns = []
+            for column in detail.get("columns", []):
+                mapping = column.get("stateMappings") or {}
+                state = next((mapping[t] for t in STORY_TYPES if t in mapping), None)
+                if state:
+                    columns.append({"name": column["name"], "state": state})
+            if columns:
+                return {"field": detail["fields"]["columnField"]["referenceName"], "columns": columns}
+        return None
+
+    def clone_story(self, team, story_id):
+        """Kopia story z niezamkniętymi taskami w następnym sprincie. Oryginał bez zmian."""
+        target = self.next_iteration(team)
+        if not target:
+            raise AzError("Zespół nie ma ustawionego następnego sprintu.")
+        story = self.get_item(story_id)
+        f = story["fields"]
+        area = self.default_area(team)
+        fields = {k: f[k] for k in (F_SP, "System.Tags", F_AC) if f.get(k) not in (None, "")}
+        owner = (f.get("System.AssignedTo") or {}).get("uniqueName", "")
+        new_id = self.create("User Story", f.get("System.Title", ""), area, target["path"], owner,
+                             f.get(F_DESC) or "", fields)
+        self.add_relation(new_id, "related", story_id)
+        if f.get("System.Parent"):
+            self.add_relation(new_id, "parent", f["System.Parent"])
+
+        child_ids = [int(r["url"].rsplit("/", 1)[1]) for r in story.get("relations") or []
+                     if r.get("rel") == "System.LinkTypes.Hierarchy-Forward"]
+        task_fields = ["System.Title", "System.State", "System.AssignedTo", "System.WorkItemType", F_DESC]
+        tasks = []
+        for task_id, tf in sorted(self.batch_all(child_ids, task_fields).items()):
+            if tf.get("System.WorkItemType") != "Task" or tf.get("System.State") in CLOSED_STATES:
+                continue
+            task_owner = (tf.get("System.AssignedTo") or {}).get("uniqueName", "")
+            new_task = self.create("Task", tf.get("System.Title", ""), area, target["path"], task_owner,
+                                   tf.get(F_DESC) or "", {})
+            self.add_relation(new_task, "parent", new_id)
+            tasks.append(new_task)
+        return {"new_id": new_id, "tasks": tasks, "target": target["name"]}
 
 
 # --- wspólny start skryptów

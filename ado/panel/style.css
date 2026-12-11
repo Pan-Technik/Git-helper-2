@@ -33,14 +33,19 @@ nav.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--i
 .notice.err{color:var(--over)}
 
 .story{border-bottom:1px solid var(--rule);padding:.6rem 0}
-.srow{display:grid;grid-template-columns:1.5rem 1fr auto auto 9.5rem 1rem;align-items:center;gap:.6rem}
+.srow{display:grid;grid-template-columns:1.5rem 1fr auto auto auto 9.5rem 1rem;align-items:center;gap:.6rem}
 .toggle{border:0;background:none;cursor:pointer;color:var(--soft);padding:0;width:1.5rem;height:1.5rem;font-size:.8rem}
 .stitle{min-width:0}
 .stitle button{border:0;background:none;padding:0;cursor:pointer;text-align:left;font-weight:600}
 .stitle button:hover{text-decoration:underline}
 .id{color:var(--faint);font-size:13px;margin-right:.4rem;text-decoration:none}
 .id:hover{text-decoration:underline}
-.sp{color:var(--soft);white-space:nowrap}
+.sp{color:var(--soft);white-space:nowrap;font-size:13px}
+.spin{width:2.6rem;text-align:right;border:1px solid transparent;border-radius:6px;padding:.1rem .3rem;background:none;color:var(--ink)}
+.spin:hover,.spin:focus{border-color:var(--rule)}
+.spin[aria-invalid=true]{border-color:var(--over);background:var(--over-soft)}
+.clonebtn{border:0;background:none;color:var(--faint);font-size:13px;cursor:pointer;margin-left:.5rem;padding:0;text-decoration:underline}
+.clonebtn:hover{color:var(--fill)}
 select.state{border:1px solid var(--rule);border-radius:6px;background:#fff;padding:.15rem .3rem}
 .prog{display:flex;align-items:center;gap:.5rem;justify-content:flex-end;color:var(--soft);font-size:13px;white-space:nowrap}
 .pbar{width:4.5rem;height:.4rem;background:var(--line);position:relative}
@@ -101,9 +106,10 @@ table.cap tfoot td{border-top:1px solid var(--ink);font-weight:600}
 .capfoot{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;margin-top:1.25rem}
 
 @media (max-width:44rem){
-  .srow{grid-template-columns:1.5rem 1fr auto 1rem;row-gap:.3rem}
-  .srow .sp{display:none}
-  .srow .prog{grid-column:2/4;justify-content:flex-start}
+  .srow{display:flex;flex-wrap:wrap;gap:.4rem .6rem}
+  .srow .stitle{flex:1 1 calc(100% - 2.2rem)}
+  .srow .sp{margin-left:2.1rem}
+  .srow .prog{flex-basis:100%;margin-left:2.1rem;justify-content:flex-start}
   .tasks{margin-left:1.5rem}
   .trow{grid-template-columns:auto 1fr auto 1rem}
   .trow .done{grid-column:2/4}

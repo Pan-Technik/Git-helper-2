@@ -181,8 +181,41 @@ function renderStories() {
 function stateSelect(item, type) {
   const states = (S.data.states[type] || []).slice();
   if (item.state && !states.includes(item.state)) states.unshift(item.state);
-  return el("select", {class: "state", "aria-label": "Stan", onchange: (e) => change(item, {"System.State": e.target.value})},
+  return el("select", {class: "state", "aria-label": "Stan", title: "Stan", onchange: (e) => {
+      const fields = {"System.State": e.target.value};
+      const board = S.data.board;
+      const column = board && type !== "Task" ? board.columns.find((c) => c.state === e.target.value) : null;
+      if (column) fields[board.field] = column.name;   // tak samo robi Azure przy zmianie stanu
+      change(item, fields);
+    }},
     states.map((s) => el("option", {value: s, selected: s === item.state}, s)));
+}
+
+function columnSelect(st) {
+  const board = S.data.board;
+  if (!board) return el("span");
+  const names = board.columns.map((c) => c.name);
+  if (st.column && !names.includes(st.column)) names.unshift(st.column);
+  return el("select", {class: "state column", "aria-label": "Kolumna", title: "Kolumna na tablicy", onchange: (e) => {
+      const column = board.columns.find((c) => c.name === e.target.value);
+      change(st, {[board.field]: column.name, "System.State": column.state});
+    }},
+    names.map((n) => el("option", {value: n, selected: n === st.column}, n)));
+}
+
+function spInput(st) {
+  const input = el("input", {type: "text", inputmode: "decimal", class: "spin", value: st.sp === null || st.sp === undefined ? "" : fmt(st.sp),
+    placeholder: "-", "aria-label": "Story Points: " + st.title,
+    onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = st.sp == null ? "" : fmt(st.sp); e.target.blur(); } },
+    onblur: (e) => {
+      if (e.target.value.trim() === "") return;
+      const v = parseHours(e.target.value);
+      if (v === null) { e.target.setAttribute("aria-invalid", "true"); e.target.title = "Wpisz liczbę"; return; }
+      e.target.removeAttribute("aria-invalid");
+      if (v !== Number(st.sp)) change(st, {[F.sp]: v});
+      if (S.renderLater) setTimeout(renderStories, 0);
+    }});
+  return el("span", {class: "sp"}, input, " SP");
 }
 
 function storyBlock(st, ops) {
@@ -196,9 +229,12 @@ function storyBlock(st, ops) {
        open ? "▾" : "▸"),
     el("div", {class: "stitle"},
        url ? el("a", {class: "id", href: url, target: "_blank", rel: "noopener"}, "#" + st.id) : el("span", {class: "id"}, "nowa"),
-       el("button", {type: "button", onclick: () => openStory(st)}, st.title),
-       st.assigned && !st.assigned_me ? el("span", {class: "who"}, st.assigned) : null),
-    el("span", {class: "sp"}, st.sp === null || st.sp === undefined ? "bez SP" : fmt(st.sp) + " SP"),
+       el("button", {type: "button", title: "Edytuj story", onclick: () => openStory(st)}, st.title),
+       st.assigned && !st.assigned_me ? el("span", {class: "who"}, st.assigned) : null,
+       typeof st.id === "number" ? el("button", {type: "button", class: "clonebtn", title: "Sklonuj do następnego sprintu",
+                                                 onclick: () => openStory(st, true)}, "Sklonuj") : null),
+    spInput(st),
+    columnSelect(st),
     stateSelect(st, "User Story"),
     el("div", {class: "prog", title: "Zrobione godziny tasków / SP"},
        `${fmt(done)} / ${fmt(plan)} h`,
@@ -262,6 +298,8 @@ async function change(item, fields) {
   // od razu w interfejsie
   if (fields[F.done] !== undefined) item.done = fields[F.done];
   if (fields["System.State"] !== undefined) item.state = fields["System.State"];
+  if (fields[F.sp] !== undefined) item.sp = fields[F.sp];
+  if (S.data.board && fields[S.data.board.field] !== undefined) item.column = fields[S.data.board.field];
   for (const k of Object.keys(fields)) if (!item.pending.includes(k)) item.pending.push(k);
   if (!editingInList()) renderStories();
   try { await api("POST", "/api/items/" + item.id, {fields}); poll(); }
@@ -295,7 +333,7 @@ function field(label, control, hint) {
   return [el("label", {for: id}, label), control, hint ? el("p", {class: "hint"}, hint) : null];
 }
 
-function openStory(st) {
+function openStory(st, startClone) {
   const isNew = !st;
   st = st || {title: "", sp: null, tags: "", description: "", ac: "", state: "New", tasks: []};
   const title = el("input", {type: "text", value: st.title, required: true});
@@ -318,7 +356,7 @@ function openStory(st) {
     el("div", {class: "actions"},
       el("button", {type: "submit", class: "btn primary"}, isNew ? "Dodaj story" : "Zapisz zmiany"),
       el("button", {type: "button", class: "btn", onclick: closeDrawer}, "Anuluj")),
-    !isNew && typeof st.id === "number" ? cloneBox(st) : null);
+    !isNew && typeof st.id === "number" ? cloneBox(st, startClone) : null);
   openDrawer(form);
 
   async function saveStory() {
@@ -350,12 +388,13 @@ function openStory(st) {
   }
 }
 
-function cloneBox(st) {
+function cloneBox(st, startClone) {
   const box = el("div", {class: "clonebox"},
     el("h3", {}, "Następny sprint"),
     el("p", {class: "hint"}, "Tworzy kopię tej story z niezamkniętymi taskami w następnym sprincie. Ta story zostaje bez zmian."));
   const btn = el("button", {type: "button", class: "btn", onclick: preview}, "Sklonuj do następnego sprintu");
   box.append(btn);
+  if (startClone) setTimeout(() => { box.scrollIntoView({block: "start"}); preview(); }, 0);
   async function preview() {
     btn.disabled = true; btn.textContent = "Sprawdzam następny sprint…";
     try {

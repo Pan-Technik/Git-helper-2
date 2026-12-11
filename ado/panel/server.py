@@ -141,8 +141,9 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
 
             if route == ("POST", "items", 2):
                 fields = self.read_json().get("fields") or {}
-                if not fields or not set(fields) <= EDITABLE_FIELDS:
-                    raise BadRequest("Można zmieniać tylko: " + ", ".join(sorted(EDITABLE_FIELDS)))
+                allowed = EDITABLE_FIELDS | ({store.board["field"]} if store.board else set())
+                if not fields or not set(fields) <= allowed:
+                    raise BadRequest("Można zmieniać tylko: " + ", ".join(sorted(allowed)))
                 return self.send(200, {"op_id": queue.update(parse_id(parts[1]), fields)})
 
             if route == ("POST", "stories", 1):

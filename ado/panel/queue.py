@@ -2,10 +2,9 @@ import itertools
 import threading
 import time
 
-from ado_common import F_AC, F_DESC, F_SP, AzError
+from ado_common import CLOSED_STATES, F_AC, F_DESC, F_SP, AzError
 from utils import text_to_html
 
-CLOSED_STATES = ("Closed", "Removed", "Done")
 
 
 def clean_number(value):
@@ -203,20 +202,4 @@ class WriteQueue:
         return {"new_id": new_id}
 
     def save_clone(self, story_id):
-        target = self.ado.next_iteration(self.team)
-        if not target:
-            raise AzError("Zespół nie ma ustawionego następnego sprintu.")
-        f = self.store.fields(story_id)
-        fields = {k: f[k] for k in (F_SP, "System.Tags", F_AC) if f.get(k) not in (None, "")}
-        owner = (f.get("System.AssignedTo") or {}).get("uniqueName", "")
-        new_id = self.ado.create("User Story", f.get("System.Title", ""), self.store.area, target["path"],
-                                 owner, f.get(F_DESC) or "", fields)
-        self.ado.add_relation(new_id, "related", story_id)
-        if f.get("System.Parent"):
-            self.ado.add_relation(new_id, "parent", f["System.Parent"])
-        for _, tf in self.open_tasks(story_id):
-            task_owner = (tf.get("System.AssignedTo") or {}).get("uniqueName", "")
-            task_id = self.ado.create("Task", tf.get("System.Title", ""), self.store.area, target["path"],
-                                      task_owner, tf.get(F_DESC) or "", {})
-            self.ado.add_relation(task_id, "parent", new_id)
-        return {"new_id": new_id, "target": target["name"]}
+        return self.ado.clone_story(self.team, story_id)
