@@ -10,7 +10,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import capacity
 from ado_common import F_AC, F_DESC, F_DONE, F_SP, AzError
 
-INDEX_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
+PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_FILES = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
+                "/style.css": ("style.css", "text/css")}
 EDITABLE_FIELDS = {"System.Title", "System.State", "System.Tags", F_DONE, F_SP, F_DESC, F_AC}
 REPORT_NAME = re.compile(r"^capacity-[A-Za-z0-9_\-]+\.html$")
 
@@ -93,9 +95,10 @@ def make_server(store, queue, ado, team, sp_hours, report_dir, token, port=0):
                     return self.send(403, {"error": "Panel działa tylko pod adresem 127.0.0.1."})
                 if path == "/favicon.ico":
                     return self.send(204, b"")
-                if method == "GET" and path in ("/", "/index.html"):
-                    with open(INDEX_FILE, "rb") as fh:
-                        return self.send(200, fh.read(), "text/html; charset=utf-8")
+                if method == "GET" and path in STATIC_FILES:
+                    name, content_type = STATIC_FILES[path]
+                    with open(os.path.join(PANEL_DIR, name), "rb") as fh:
+                        return self.send(200, fh.read(), content_type + "; charset=utf-8")
                 if not self.has_token(query):
                     return self.send(403, {"error": "Brak tokenu sesji - otwórz panel z adresu z terminala."})
                 if method == "GET" and path.startswith("/report/"):

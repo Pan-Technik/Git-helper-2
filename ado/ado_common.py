@@ -104,7 +104,9 @@ def kill_tree(proc):
 
 def run_az(az, args, timeout=120):
     """Zwraca (kod, stdout, stderr); kod None, gdy minął limit czasu."""
-    env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", AZURE_CORE_NO_COLOR="1")
+    # bez PYTHONIOENCODING az na Windowsie pisze do potoku w cp1250 i polskie znaki się sypią
+    env = dict(os.environ, AZURE_EXTENSION_USE_DYNAMIC_INSTALL="no", AZURE_CORE_NO_COLOR="1",
+               PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     if os.name == "nt" and az.lower().endswith((".cmd", ".bat")):
         cmd, extra = win_cmdline([az] + args), {}
     else:
